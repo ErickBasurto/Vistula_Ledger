@@ -29,6 +29,29 @@ import type {
 export type ActiveView = 'gallery' | 'workspace';
 export type StageTab = 'map' | 'graph' | 'archive';
 export type ShutdownState = 'idle' | 'confirming' | 'shutting_down' | 'closed';
+export type DrawerKind = 'none' | 'ukaz' | 'chronicle' | 'inspector' | 'archive';
+
+const TUTORIAL_SEEN_KEY = 'vistula_ledger_tutorial_seen_v1';
+
+function readTutorialSeen(): boolean {
+  try {
+    return window.localStorage.getItem(TUTORIAL_SEEN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeTutorialSeen(seen: boolean): void {
+  try {
+    if (seen) {
+      window.localStorage.setItem(TUTORIAL_SEEN_KEY, '1');
+    } else {
+      window.localStorage.removeItem(TUTORIAL_SEEN_KEY);
+    }
+  } catch {
+    // Ignore storage errors in restricted contexts
+  }
+}
 
 let activeTurnController: AbortController | null = null;
 
@@ -74,8 +97,14 @@ export interface LedgerStoreState {
   selectedModel: string;
   activeView: ActiveView;
   activeStageTab: StageTab;
+  activeDrawer: DrawerKind;
+  selectedDistrictId: DistrictId | null;
+  selectedCharacterId: string | null;
   inspectedCharacterId: string | null;
   inspectedDistrictId: DistrictId | null;
+  tutorialOpen: boolean;
+  tutorialStep: number;
+  tutorialCompleted: boolean;
   isRunningTurn: boolean;
   thinkingAgents: string[];
   liveDecisions: Array<AgentDecisionResult & { turn_number?: number }>;
@@ -106,6 +135,20 @@ export interface LedgerStoreState {
   confirmShutdown: () => Promise<void>;
   setActiveView: (view: ActiveView) => void;
   setActiveStageTab: (tab: StageTab) => void;
+  setActiveDrawer: (drawer: DrawerKind) => void;
+  toggleDrawer: (drawer: Exclude<DrawerKind, 'none'>) => void;
+  closeDrawer: () => void;
+  setSelectedDistrict: (districtId: DistrictId | null, openInspector?: boolean) => void;
+  setSelectedCharacter: (
+    characterId: string | null,
+    districtId?: DistrictId | null,
+    openInspector?: boolean,
+  ) => void;
+  openTutorial: (startStep?: number) => void;
+  setTutorialStep: (step: number) => void;
+  nextTutorialStep: () => void;
+  prevTutorialStep: () => void;
+  closeTutorial: (markSeen?: boolean) => void;
   setInspectedCharacter: (characterId: string | null) => void;
   setInspectedDistrict: (districtId: DistrictId | null) => void;
   clearError: () => void;
@@ -121,8 +164,14 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
   selectedModel: 'qwen2.5:7b',
   activeView: 'gallery',
   activeStageTab: 'map',
+  activeDrawer: 'none',
+  selectedDistrictId: null,
+  selectedCharacterId: null,
   inspectedCharacterId: null,
   inspectedDistrictId: null,
+  tutorialOpen: false,
+  tutorialStep: 0,
+  tutorialCompleted: readTutorialSeen(),
   isRunningTurn: false,
   thinkingAgents: [],
   liveDecisions: [],
@@ -256,7 +305,12 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
         selectedModel: detail.model_name || state.selectedModel,
         timelines: upsertSummary(state.timelines, toSummary(detail)),
         activeView: 'workspace',
+        activeDrawer: 'none',
+        selectedDistrictId: null,
+        selectedCharacterId: null,
         inspectedDistrictId: null,
+        tutorialOpen: !state.tutorialCompleted,
+        tutorialStep: 0,
         isLoading: false,
       }));
     } catch (error) {
@@ -283,7 +337,12 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
         selectedModel: created.model_name || state.selectedModel,
         activeView: 'workspace',
         activeStageTab: 'map',
+        activeDrawer: 'none',
+        selectedDistrictId: null,
+        selectedCharacterId: null,
         inspectedDistrictId: null,
+        tutorialOpen: !state.tutorialCompleted,
+        tutorialStep: 0,
         comparisonData: null,
         comparisonTargetId: null,
         isRunningTurn: false,
@@ -664,12 +723,106 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
 
   setActiveView: (view: ActiveView) => {
     playPaperRustle();
-    set({ activeView: view });
+    set((state) => ({
+      activeView: view,
+      activeDrawer: view === 'gallery' ? 'none' : state.activeDrawer,
+      tutorialOpen: view === 'gallery' ? false : state.tutorialOpen,
+    }));
   },
 
   setActiveStageTab: (tab: StageTab) => {
     playPaperRustle();
-    set({ activeStageTab: tab });
+    set((state) => ({
+      activeStageTab: tab,
+      activeDrawer:
+        tab === 'archive' && state.activeDrawer === 'archive' ? 'none' : state.activeDrawer,
+    }));
+  },
+
+  setActiveDrawer: (drawer: DrawerKind) => {
+    if (drawer !== 'none') {
+      playPaperRustle();
+    }
+    set({ activeDrawer: drawer });
+  },
+
+  toggleDrawer: (drawer: Exclude<DrawerKind, 'none'>) => {
+    const current = get().activeDrawer;
+    const next: DrawerKind = current === drawer ? 'none' : drawer;
+    if (next !== 'none') {
+      playPaperRustle();
+    }
+    set({ activeDrawer: next });
+  },
+
+  closeDrawer: () => {
+    set({ activeDrawer: 'none' });
+  },
+
+  setSelectedDistrict: (districtId: DistrictId | null, openInspector: boolean = false) => {
+    if (districtId) {
+      playPaperRustle();
+    }
+    set((state) => ({
+      selectedDistrictId: districtId,
+      inspectedDistrictId: districtId,
+      selectedCharacterId: null,
+      activeDrawer: openInspector ? 'inspector' : state.activeDrawer,
+    }));
+  },
+
+  setSelectedCharacter: (
+    characterId: string | null,
+    districtId: DistrictId | null = null,
+    openInspector: boolean = false,
+  ) => {
+    if (characterId) {
+      playPaperRustle();
+    }
+    set((state) => ({
+      selectedCharacterId: characterId,
+      selectedDistrictId: districtId ?? state.selectedDistrictId,
+      inspectedDistrictId: districtId ?? state.inspectedDistrictId,
+      activeDrawer: openInspector ? 'inspector' : state.activeDrawer,
+    }));
+  },
+
+  openTutorial: (startStep: number = 0) => {
+    playPaperRustle();
+    set({
+      tutorialOpen: true,
+      tutorialStep: Math.max(0, Math.min(5, startStep)),
+      activeDrawer: 'none',
+    });
+  },
+
+  setTutorialStep: (step: number) => {
+    set({ tutorialStep: Math.max(0, Math.min(5, step)) });
+  },
+
+  nextTutorialStep: () => {
+    const current = get().tutorialStep;
+    if (current >= 5) {
+      writeTutorialSeen(true);
+      set({ tutorialOpen: false, tutorialCompleted: true, tutorialStep: 0 });
+      return;
+    }
+    set({ tutorialStep: current + 1 });
+  },
+
+  prevTutorialStep: () => {
+    set((state) => ({ tutorialStep: Math.max(0, state.tutorialStep - 1) }));
+  },
+
+  closeTutorial: (markSeen: boolean = true) => {
+    if (markSeen) {
+      writeTutorialSeen(true);
+    }
+    set((state) => ({
+      tutorialOpen: false,
+      tutorialCompleted: markSeen ? true : state.tutorialCompleted,
+      tutorialStep: 0,
+    }));
   },
 
   setInspectedCharacter: (characterId: string | null) => {
@@ -680,7 +833,7 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
   },
 
   setInspectedDistrict: (districtId: DistrictId | null) => {
-    set({ inspectedDistrictId: districtId });
+    set({ inspectedDistrictId: districtId, selectedDistrictId: districtId });
   },
 
   clearError: () => {

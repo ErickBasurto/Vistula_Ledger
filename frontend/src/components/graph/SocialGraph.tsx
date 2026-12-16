@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   forceCollide,
   forceManyBody,
@@ -6,6 +6,7 @@ import {
   forceSimulation,
   type SimulationNodeDatum,
 } from 'd3';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
   ArrowLeftRight,
@@ -14,7 +15,9 @@ import {
   Filter,
   GitCompare,
   Network,
+  PanelRight,
   ScrollText,
+  X,
 } from 'lucide-react';
 import { useLedgerStore } from '../../store/useLedgerStore';
 import { CharacterEmblem } from '../emblems/CharacterEmblem';
@@ -22,11 +25,16 @@ import { cn } from '../../lib/cn';
 import { playPaperRustle } from '../../lib/audio';
 import type { ActionType, CharacterDef, DebtRecord, EventRecord } from '../../types/api';
 
-const GRAPH_WIDTH = 760;
-const GRAPH_HEIGHT = 560;
-const CENTER_X = GRAPH_WIDTH / 2;
-const CENTER_Y = GRAPH_HEIGHT / 2;
+const DEFAULT_WIDTH = 960;
+const DEFAULT_HEIGHT = 560;
 const NODE_RADIUS = 23;
+
+const EDGE_PALETTE = {
+  positive: '#34d399',
+  amber: '#f0b354',
+  neutral: '#7b8fa8',
+  hostile: '#e0524d',
+} as const;
 
 interface GraphNode extends SimulationNodeDatum {
   id: string;
@@ -62,30 +70,80 @@ function classifyEdgeTone(trust: number): DirectedEdge['tone'] {
   return 'neutral';
 }
 
+function getEdgeStrokeWidth(tone: DirectedEdge['tone'], trust: number, emphasized: boolean): number {
+  const magnitude = Math.min(1, Math.abs(trust) / 100);
+  if (tone === 'positive' || tone === 'hostile') {
+    if (emphasized) return 3.6;
+    return Number((2.4 + magnitude * 0.7).toFixed(2));
+  }
+  if (tone === 'amber') {
+    if (emphasized) return 3.2;
+    return Number((2.1 + magnitude * 0.6).toFixed(2));
+  }
+  return emphasized ? 2.2 : 1.4;
+}
+
+function getEdgeBaseOpacity(edge: DirectedEdge): number {
+  if (edge.tone === 'positive') return 0.86;
+  if (edge.tone === 'amber') return 0.82;
+  if (edge.tone === 'hostile') return 0.88;
+  return edge.hasIncident || edge.hasActiveDebt ? 0.62 : 0.4;
+}
+
+/**
+ * Strips honorific/clerical prefixes (e.g., "Dra.", "Padre") before deriving
+ * a 3-letter fallback monogram so "Dra. Agnieszka" yields "AGN", never "DRA".
+ */
+function getCharacterCode(shortName: string): string {
+  const cleaned = shortName
+    .trim()
+    .replace(/^(?:dra?\.?|padre|prof\.?|sor|don|sr\.?|sra\.?)\s+/i, '');
+  const letters = cleaned.replace(/[^a-zA-ZáéíóúüñĄĆĘŁŃÓŚŹŻąćęłńóśźż]/g, '');
+  return (letters || cleaned).slice(0, 3).toUpperCase();
+}
+
 function describeRelationship(ab: number, ba: number): { label: string; colorClass: string } {
   if (ab >= 20 && ba >= 20) {
-    return { label: 'Confianza mutua', colorClass: 'text-emerald-300 border-emerald-500/40 bg-emerald-950/40' };
+    return {
+      label: 'Confianza mutua',
+      colorClass: 'text-emerald-300 border-emerald-500/40 bg-emerald-950/40',
+    };
   }
   if (ab <= -20 && ba <= -20) {
-    return { label: 'Hostilidad abierta', colorClass: 'text-rose-300 border-rose-500/40 bg-rose-950/40' };
+    return {
+      label: 'Hostilidad abierta',
+      colorClass: 'text-rose-300 border-rose-500/40 bg-rose-950/40',
+    };
   }
   if ((ab >= 20 && ba <= -20) || (ba >= 20 && ab <= -20)) {
-    return { label: 'Traición unilateral', colorClass: 'text-amber-300 border-amber-500/40 bg-amber-950/40' };
+    return {
+      label: 'Traición unilateral',
+      colorClass: 'text-amber-300 border-amber-500/40 bg-amber-950/40',
+    };
   }
   if (ab >= 20 || ba >= 20) {
-    return { label: 'Afinidad asimétrica', colorClass: 'text-amber-200 border-amber-500/30 bg-amber-950/25' };
+    return {
+      label: 'Afinidad asimétrica',
+      colorClass: 'text-amber-200 border-amber-500/30 bg-amber-950/25',
+    };
   }
   if (ab <= -20 || ba <= -20) {
-    return { label: 'Recelo unilateral', colorClass: 'text-rose-200 border-rose-500/30 bg-rose-950/25' };
+    return {
+      label: 'Recelo unilateral',
+      colorClass: 'text-rose-200 border-rose-500/30 bg-rose-950/25',
+    };
   }
-  return { label: 'Equilibrio frío', colorClass: 'text-slate-300 border-slate-700 bg-slate-900/60' };
+  return {
+    label: 'Equilibrio frío',
+    colorClass: 'text-slate-300 border-slate-700 bg-slate-900/60',
+  };
 }
 
 function buildQuadraticEdgeGeometry(
   sx: number,
   sy: number,
   tx: number,
-  ty: number
+  ty: number,
 ): { pathD: string; labelX: number; labelY: number } {
   const dx = tx - sx;
   const dy = ty - sy;
@@ -95,7 +153,7 @@ function buildQuadraticEdgeGeometry(
   const nx = -uy;
   const ny = ux;
 
-  const curveOffset = Math.min(44, Math.max(22, dist * 0.14));
+  const curveOffset = Math.min(46, Math.max(20, dist * 0.14));
   const mx = (sx + tx) / 2;
   const my = (sy + ty) / 2;
   const cx = mx + nx * curveOffset;
@@ -104,16 +162,15 @@ function buildQuadraticEdgeGeometry(
   const startDx = cx - sx;
   const startDy = cy - sy;
   const startLen = Math.hypot(startDx, startDy) || 1;
-  const startX = sx + (startDx / startLen) * (NODE_RADIUS + 3);
-  const startY = sy + (startDy / startLen) * (NODE_RADIUS + 3);
+  const startX = sx + (startDx / startLen) * (NODE_RADIUS + 4);
+  const startY = sy + (startDy / startLen) * (NODE_RADIUS + 4);
 
   const endDx = tx - cx;
   const endDy = ty - cy;
   const endLen = Math.hypot(endDx, endDy) || 1;
-  const endX = tx - (endDx / endLen) * (NODE_RADIUS + 7);
-  const endY = ty - (endDy / endLen) * (NODE_RADIUS + 7);
+  const endX = tx - (endDx / endLen) * (NODE_RADIUS + 8);
+  const endY = ty - (endDy / endLen) * (NODE_RADIUS + 8);
 
-  // Quadratic Bezier midpoint at t = 0.5
   const labelX = 0.25 * startX + 0.5 * cx + 0.25 * endX;
   const labelY = 0.25 * startY + 0.5 * cy + 0.25 * endY;
 
@@ -124,16 +181,87 @@ function buildQuadraticEdgeGeometry(
   };
 }
 
+function formatTrustSigned(value: number): string {
+  const rounded = Math.round(value);
+  return rounded >= 0 ? `+${rounded}` : `${rounded}`;
+}
+
+function checkEdgeFocused(
+  edge: DirectedEdge,
+  hoveredNodeId: string | null,
+  hoveredEdge: DirectedEdge | null,
+  selectedPair: SelectedPair | null,
+  selectedNodeId: string | null,
+): boolean {
+  if (hoveredNodeId !== null) {
+    return edge.sourceId === hoveredNodeId || edge.targetId === hoveredNodeId;
+  }
+  if (hoveredEdge !== null) {
+    return (
+      edge.id === hoveredEdge.id ||
+      (edge.sourceId === hoveredEdge.targetId && edge.targetId === hoveredEdge.sourceId)
+    );
+  }
+  if (selectedPair !== null) {
+    return (
+      (edge.sourceId === selectedPair.aId && edge.targetId === selectedPair.bId) ||
+      (edge.sourceId === selectedPair.bId && edge.targetId === selectedPair.aId)
+    );
+  }
+  if (selectedNodeId !== null) {
+    return edge.sourceId === selectedNodeId || edge.targetId === selectedNodeId;
+  }
+  return false;
+}
+
 export function SocialGraph() {
   const characters = useLedgerStore((s) => s.characters);
   const activeTimeline = useLedgerStore((s) => s.activeTimeline);
   const setInspectedCharacter = useLedgerStore((s) => s.setInspectedCharacter);
+
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const [canvasSize, setCanvasSize] = useState<{ width: number; height: number }>({
+    width: DEFAULT_WIDTH,
+    height: DEFAULT_HEIGHT,
+  });
 
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedPair, setSelectedPair] = useState<SelectedPair | null>(null);
   const [hoveredEdge, setHoveredEdge] = useState<DirectedEdge | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [hideNeutralEdges, setHideNeutralEdges] = useState(false);
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+
+    const updateSize = (w: number, h: number) => {
+      const nextW = Math.round(w);
+      const nextH = Math.round(h);
+      if (nextW >= 240 && nextH >= 200) {
+        setCanvasSize((prev) =>
+          prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH },
+        );
+      }
+    };
+
+    updateSize(el.clientWidth, el.clientHeight);
+
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        updateSize(entry.contentRect.width, entry.contentRect.height);
+      }
+    });
+    observer.observe(el);
+
+    return () => observer.disconnect();
+  }, []);
+
+  const graphWidth = canvasSize.width;
+  const graphHeight = canvasSize.height;
+  const centerX = graphWidth / 2;
+  const centerY = graphHeight / 2;
 
   const latestTurn = useMemo(() => {
     if (!activeTimeline || activeTimeline.turns.length === 0) return null;
@@ -155,42 +283,60 @@ export function SocialGraph() {
     return map;
   }, [characters]);
 
-  // Compute stable deterministic positions via d3.forceSimulation
-  const nodes = useMemo(() => {
-    if (activeCharacters.length === 0) return [];
+  const layoutGeometry = useMemo(() => {
+    const padX = Math.max(105, Math.min(130, graphWidth * 0.12));
+    const padY = Math.max(88, Math.min(105, graphHeight * 0.15));
+    const usableW = Math.max(120, graphWidth - padX * 2);
+    const usableH = Math.max(120, graphHeight - padY * 2);
+    const ringRadius = Math.max(68, Math.min(usableW, usableH) * 0.44);
+
+    if (activeCharacters.length === 0) {
+      return { nodes: [] as GraphNode[], ringRadius };
+    }
+
     const sorted = [...activeCharacters].sort((a, b) => {
       if (a.block !== b.block) return a.block.localeCompare(b.block);
       return a.id.localeCompare(b.id);
     });
 
-    const ringRadius = Math.min(GRAPH_WIDTH, GRAPH_HEIGHT) * 0.36;
     const simNodes: GraphNode[] = sorted.map((char, idx) => {
       const angle = (idx / sorted.length) * Math.PI * 2 - Math.PI / 2;
       return {
         id: char.id,
         char,
-        x: CENTER_X + Math.cos(angle) * ringRadius,
-        y: CENTER_Y + Math.sin(angle) * ringRadius,
+        x: centerX + Math.cos(angle) * ringRadius,
+        y: centerY + Math.sin(angle) * ringRadius,
       };
     });
 
+    const collideRadius = Math.min(
+      NODE_RADIUS + 26,
+      Math.max(NODE_RADIUS + 10, (Math.PI * ringRadius) / Math.max(4, sorted.length)),
+    );
+
     const simulation = forceSimulation<GraphNode>(simNodes)
-      .force('charge', forceManyBody<GraphNode>().strength(-140))
-      .force('collide', forceCollide<GraphNode>(NODE_RADIUS + 26))
-      .force('radial', forceRadial<GraphNode>(ringRadius, CENTER_X, CENTER_Y).strength(0.85))
+      .force('charge', forceManyBody<GraphNode>().strength(-120))
+      .force('collide', forceCollide<GraphNode>(collideRadius))
+      .force('radial', forceRadial<GraphNode>(ringRadius, centerX, centerY).strength(0.88))
       .stop();
 
     for (let i = 0; i < 120; i += 1) {
       simulation.tick();
+      for (const n of simNodes) {
+        n.x = Math.max(padX, Math.min(graphWidth - padX, n.x));
+        n.y = Math.max(padY, Math.min(graphHeight - padY, n.y));
+      }
     }
 
     for (const n of simNodes) {
-      n.x = Math.max(54, Math.min(GRAPH_WIDTH - 54, n.x));
-      n.y = Math.max(54, Math.min(GRAPH_HEIGHT - 54, n.y));
+      n.x = Math.max(padX, Math.min(graphWidth - padX, n.x));
+      n.y = Math.max(padY, Math.min(graphHeight - padY, n.y));
     }
 
-    return simNodes;
-  }, [activeCharacters]);
+    return { nodes: simNodes, ringRadius };
+  }, [activeCharacters, graphWidth, graphHeight, centerX, centerY]);
+
+  const { nodes, ringRadius } = layoutGeometry;
 
   const recentEvents = useMemo(() => {
     if (!activeTimeline || activeTimeline.turns.length === 0) return [] as EventRecord[];
@@ -224,13 +370,13 @@ export function SocialGraph() {
           (ev) =>
             (ev.action_type === 'delatar' || ev.action_type === 'predicar_agitar') &&
             ((ev.actor_id === src.id && ev.target_id === dst.id) ||
-              (ev.actor_id === dst.id && ev.target_id === src.id))
+              (ev.actor_id === dst.id && ev.target_id === src.id)),
         );
 
         const hasDebt = activeDebts.some(
           (d) =>
             (d.creditor_id === src.id && d.debtor_id === dst.id) ||
-            (d.creditor_id === dst.id && d.debtor_id === src.id)
+            (d.creditor_id === dst.id && d.debtor_id === src.id),
         );
 
         const tone = classifyEdgeTone(trust);
@@ -238,7 +384,7 @@ export function SocialGraph() {
           src.x,
           src.y,
           dst.x,
-          dst.y
+          dst.y,
         );
 
         result.push({
@@ -270,7 +416,16 @@ export function SocialGraph() {
       ) {
         return true;
       }
-      if (selectedNodeId && (edge.sourceId === selectedNodeId || edge.targetId === selectedNodeId)) {
+      if (
+        selectedNodeId &&
+        (edge.sourceId === selectedNodeId || edge.targetId === selectedNodeId)
+      ) {
+        return true;
+      }
+      if (
+        hoveredNodeId &&
+        (edge.sourceId === hoveredNodeId || edge.targetId === hoveredNodeId)
+      ) {
         return true;
       }
       if (hideNeutralEdges && edge.tone === 'neutral' && !edge.hasIncident && !edge.hasActiveDebt) {
@@ -278,11 +433,47 @@ export function SocialGraph() {
       }
       return true;
     });
-  }, [edges, hideNeutralEdges, selectedNodeId, selectedPair]);
+  }, [edges, hideNeutralEdges, selectedNodeId, selectedPair, hoveredNodeId]);
+
+  const activeFocusNodeId = hoveredNodeId ?? selectedNodeId;
+  const hasAnyFocus =
+    activeFocusNodeId !== null || hoveredEdge !== null || selectedPair !== null;
+
+  const focusedNodeIds = useMemo(() => {
+    const set = new Set<string>();
+    if (hoveredNodeId !== null) {
+      set.add(hoveredNodeId);
+      for (const edge of visibleEdges) {
+        if (edge.sourceId === hoveredNodeId) set.add(edge.targetId);
+        if (edge.targetId === hoveredNodeId) set.add(edge.sourceId);
+      }
+      return set;
+    }
+    if (hoveredEdge !== null) {
+      set.add(hoveredEdge.sourceId);
+      set.add(hoveredEdge.targetId);
+      return set;
+    }
+    if (selectedPair !== null) {
+      set.add(selectedPair.aId);
+      set.add(selectedPair.bId);
+      return set;
+    }
+    if (selectedNodeId !== null) {
+      set.add(selectedNodeId);
+      for (const edge of visibleEdges) {
+        if (edge.sourceId === selectedNodeId) set.add(edge.targetId);
+        if (edge.targetId === selectedNodeId) set.add(edge.sourceId);
+      }
+      return set;
+    }
+    return set;
+  }, [hoveredNodeId, hoveredEdge, selectedPair, selectedNodeId, visibleEdges]);
 
   const focusPair: SelectedPair | null = useMemo(() => {
+    if (selectedPair) return selectedPair;
     if (hoveredEdge) return { aId: hoveredEdge.sourceId, bId: hoveredEdge.targetId };
-    return selectedPair;
+    return null;
   }, [hoveredEdge, selectedPair]);
 
   const pairDetails = useMemo(() => {
@@ -298,14 +489,14 @@ export function SocialGraph() {
     const pairDebts = activeDebts.filter(
       (d) =>
         (d.creditor_id === charA.id && d.debtor_id === charB.id) ||
-        (d.creditor_id === charB.id && d.debtor_id === charA.id)
+        (d.creditor_id === charB.id && d.debtor_id === charA.id),
     );
 
     const interactions = allPairEvents
       .filter(
         (ev) =>
           (ev.actor_id === charA.id && ev.target_id === charB.id) ||
-          (ev.actor_id === charB.id && ev.target_id === charA.id)
+          (ev.actor_id === charB.id && ev.target_id === charA.id),
       )
       .slice(-5)
       .reverse();
@@ -331,60 +522,114 @@ export function SocialGraph() {
         outgoing: trustMatrix[selectedNodeId]?.[other.id] ?? 0,
         incoming: trustMatrix[other.id]?.[selectedNodeId] ?? 0,
       }))
-      .sort((a, b) => Math.abs(b.outgoing) + Math.abs(b.incoming) - (Math.abs(a.outgoing) + Math.abs(a.incoming)));
+      .sort(
+        (a, b) =>
+          Math.abs(b.outgoing) + Math.abs(b.incoming) - (Math.abs(a.outgoing) + Math.abs(a.incoming)),
+      );
   }, [selectedNodeId, latestTurn, activeCharacters]);
 
-  const activeFocusNodeId = hoveredNodeId ?? selectedNodeId;
+  const focusedEdgesForLabels = useMemo(() => {
+    if (!hasAnyFocus) return [];
+    return visibleEdges.filter((edge) =>
+      checkEdgeFocused(edge, hoveredNodeId, hoveredEdge, selectedPair, selectedNodeId),
+    );
+  }, [hasAnyFocus, visibleEdges, hoveredNodeId, hoveredEdge, selectedPair, selectedNodeId]);
+
+  const handleSelectNode = (nodeId: string) => {
+    playPaperRustle();
+    if (selectedNodeId && selectedNodeId !== nodeId) {
+      setSelectedPair({ aId: selectedNodeId, bId: nodeId });
+      setSelectedNodeId(null);
+    } else {
+      setSelectedNodeId(nodeId);
+      setSelectedPair(null);
+    }
+    setIsDrawerOpen(true);
+  };
+
+  const handleSelectEdge = (edge: DirectedEdge) => {
+    playPaperRustle();
+    setSelectedPair({ aId: edge.sourceId, bId: edge.targetId });
+    setSelectedNodeId(null);
+    setIsDrawerOpen(true);
+  };
+
+  const handleClearFocus = () => {
+    playPaperRustle();
+    setSelectedNodeId(null);
+    setSelectedPair(null);
+    setHoveredEdge(null);
+    setHoveredNodeId(null);
+  };
 
   return (
-    <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1fr)_350px]">
-      {/* Graph Canvas */}
-      <div className="relative overflow-hidden rounded-xl border border-slate-800 bg-[#0b0e14] shadow-2xl">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[#0f141d] px-4 py-2.5">
-          <div className="flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-amber-200/90">
-            <Network className="h-4 w-4 text-amber-400" />
-            <span>Grafo Direccional de Confianza y Traición</span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setHideNeutralEdges((v) => !v)}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-[11px] transition',
-                hideNeutralEdges
-                  ? 'border-amber-400/60 bg-amber-500/15 text-amber-200'
-                  : 'border-slate-700 bg-slate-900/70 text-slate-300 hover:border-slate-500'
-              )}
-            >
-              <Filter className="h-3 w-3" />
-              {hideNeutralEdges ? 'Solo relevantes' : 'Ocultar neutras'}
-            </button>
-
-            {(selectedNodeId || selectedPair) && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedNodeId(null);
-                  setSelectedPair(null);
-                }}
-                className="rounded-md border border-slate-700 bg-slate-900/70 px-2.5 py-1 font-mono text-[11px] text-slate-300 hover:border-amber-400/50 hover:text-amber-200"
-              >
-                Limpiar foco
-              </button>
-            )}
-          </div>
+    <div
+      data-tour="social-graph"
+      className="h-full w-full flex flex-col overflow-hidden bg-[#090d12]"
+    >
+      {/* Barra superior compacta */}
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[#b6a78d]/15 bg-[#0e1218] px-4 py-2">
+        <div className="flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-amber-200/90">
+          <Network className="h-4 w-4 shrink-0 text-[#f0b354]" />
+          <span>Grafo Direccional de Confianza y Traición</span>
         </div>
 
-        <div className="relative aspect-[760/560] w-full bg-[#090d12]">
-          {nodes.length === 0 ? (
-            <div className="flex h-full items-center justify-center p-8 text-sm text-slate-500">
-              Carga o inicia una crónica para trazar la red de lealtades.
-            </div>
-          ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setHideNeutralEdges((v) => !v)}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded border px-2.5 py-1 font-mono text-[11px] transition',
+              hideNeutralEdges
+                ? 'border-[#f0b354]/60 bg-[#f0b354]/15 text-amber-200'
+                : 'border-slate-700 bg-slate-900/75 text-slate-300 hover:border-slate-500',
+            )}
+          >
+            <Filter className="h-3 w-3" />
+            {hideNeutralEdges ? 'Mostrar todas' : 'Ocultar neutras'}
+          </button>
+
+          {(selectedNodeId || selectedPair) && (
+            <button
+              type="button"
+              onClick={handleClearFocus}
+              className="rounded border border-slate-700 bg-slate-900/75 px-2.5 py-1 font-mono text-[11px] text-slate-300 transition hover:border-[#f0b354]/50 hover:text-amber-200"
+            >
+              Limpiar foco
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              playPaperRustle();
+              setIsDrawerOpen((v) => !v);
+            }}
+            aria-expanded={isDrawerOpen}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded border px-2.5 py-1 font-mono text-[11px] transition',
+              isDrawerOpen
+                ? 'border-[#c99348]/70 bg-[#c99348]/20 text-amber-100'
+                : 'border-[#b6a78d]/30 bg-[#151a22] text-[#e7dcc6] hover:border-[#c99348]/60',
+            )}
+          >
+            <PanelRight className="h-3.5 w-3.5" />
+            <span>Detalle bilateral</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Lienzo SVG responsivo + capa de nodos HTML + drawer lateral plegable */}
+      <div ref={canvasRef} className="flex-1 min-h-0 relative overflow-hidden">
+        {nodes.length === 0 ? (
+          <div className="flex h-full items-center justify-center p-8 text-sm text-slate-400">
+            Carga o inicia una crónica para trazar la red de lealtades.
+          </div>
+        ) : (
+          <>
             <svg
-              viewBox={`0 0 ${GRAPH_WIDTH} ${GRAPH_HEIGHT}`}
-              className="h-full w-full select-none"
+              viewBox={`0 0 ${graphWidth} ${graphHeight}`}
+              className="block h-full w-full select-none"
               role="img"
               aria-label="Grafo social direccional entre personajes"
             >
@@ -398,7 +643,7 @@ export function SocialGraph() {
                   markerHeight="6.5"
                   orient="auto-start-reverse"
                 >
-                  <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#4f8f6e" />
+                  <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill={EDGE_PALETTE.positive} />
                 </marker>
                 <marker
                   id="arrow-amber"
@@ -409,7 +654,7 @@ export function SocialGraph() {
                   markerHeight="6.5"
                   orient="auto-start-reverse"
                 >
-                  <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#d99b43" />
+                  <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill={EDGE_PALETTE.amber} />
                 </marker>
                 <marker
                   id="arrow-neutral"
@@ -420,7 +665,7 @@ export function SocialGraph() {
                   markerHeight="5.5"
                   orient="auto-start-reverse"
                 >
-                  <path d="M 0 2 L 8 5 L 0 8 z" fill="#5b697d" />
+                  <path d="M 0 2 L 8 5 L 0 8 z" fill={EDGE_PALETTE.neutral} />
                 </marker>
                 <marker
                   id="arrow-hostile"
@@ -431,510 +676,576 @@ export function SocialGraph() {
                   markerHeight="7"
                   orient="auto-start-reverse"
                 >
-                  <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#b43b37" />
+                  <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill={EDGE_PALETTE.hostile} />
                 </marker>
 
                 <radialGradient id="graph-bg-glow" cx="50%" cy="50%" r="55%">
-                  <stop offset="0%" stopColor="#1a2434" stopOpacity="0.45" />
+                  <stop offset="0%" stopColor="#1b2638" stopOpacity="0.45" />
                   <stop offset="100%" stopColor="#090d12" stopOpacity="0" />
                 </radialGradient>
               </defs>
 
-              <rect width={GRAPH_WIDTH} height={GRAPH_HEIGHT} fill="url(#graph-bg-glow)" />
+              <rect width={graphWidth} height={graphHeight} fill="url(#graph-bg-glow)" />
 
-              {/* Subtle orbital compass ring */}
+              {/* Anillo orbital de referencia */}
               <circle
-                cx={CENTER_X}
-                cy={CENTER_Y}
-                r={Math.min(GRAPH_WIDTH, GRAPH_HEIGHT) * 0.36}
+                cx={centerX}
+                cy={centerY}
+                r={ringRadius}
                 fill="none"
                 stroke="#1d2636"
                 strokeWidth="1"
                 strokeDasharray="4 6"
               />
 
-              {/* Directed Quadratic Bezier Edges */}
+              {/* Aristas Bézier cuadráticas direccionales */}
               <g>
                 {visibleEdges.map((edge) => {
-                  const isPairSelected =
-                    selectedPair !== null &&
-                    ((edge.sourceId === selectedPair.aId && edge.targetId === selectedPair.bId) ||
-                      (edge.sourceId === selectedPair.bId && edge.targetId === selectedPair.aId));
+                  const focused = checkEdgeFocused(
+                    edge,
+                    hoveredNodeId,
+                    hoveredEdge,
+                    selectedPair,
+                    selectedNodeId,
+                  );
+                  const isDirectHovered = hoveredEdge?.id === edge.id;
+                  const dimmed = hasAnyFocus && !focused;
 
-                  const isNodeConnected =
-                    activeFocusNodeId !== null &&
-                    (edge.sourceId === activeFocusNodeId || edge.targetId === activeFocusNodeId);
+                  const strokeColor = EDGE_PALETTE[edge.tone];
+                  const markerEnd = `url(#arrow-${edge.tone})`;
+                  const baseOpacity = getEdgeBaseOpacity(edge);
+                  const finalOpacity = dimmed
+                    ? 0.08
+                    : isDirectHovered
+                      ? 1
+                      : focused
+                        ? Math.max(0.88, baseOpacity)
+                        : baseOpacity;
 
-                  const isHovered = hoveredEdge?.id === edge.id;
-                  const dimmed =
-                    (activeFocusNodeId !== null && !isNodeConnected && !isPairSelected) ||
-                    (selectedPair !== null && !isPairSelected && !isHovered);
-
-                  const strokeColor =
-                    edge.tone === 'positive'
-                      ? '#4f8f6e'
-                      : edge.tone === 'amber'
-                        ? '#d99b43'
-                        : edge.tone === 'hostile'
-                          ? '#b43b37'
-                          : '#5b697d';
-
-                  const markerEnd =
-                    edge.tone === 'positive'
-                      ? 'url(#arrow-positive)'
-                      : edge.tone === 'amber'
-                        ? 'url(#arrow-amber)'
-                        : edge.tone === 'hostile'
-                          ? 'url(#arrow-hostile)'
-                          : 'url(#arrow-neutral)';
-
-                  const baseOpacity =
-                    edge.tone === 'neutral' && !edge.hasIncident && !edge.hasActiveDebt ? 0.24 : 0.72;
-
-                  const strokeWidth = isHovered || isPairSelected ? 2.8 : edge.tone === 'neutral' ? 1.15 : 1.9;
+                  const strokeWidth = getEdgeStrokeWidth(
+                    edge.tone,
+                    edge.trust,
+                    isDirectHovered || focused,
+                  );
 
                   return (
                     <g
                       key={edge.id}
                       onMouseEnter={() => setHoveredEdge(edge)}
                       onMouseLeave={() => setHoveredEdge(null)}
-                      onClick={() => {
-                        playPaperRustle();
-                        setSelectedPair({ aId: edge.sourceId, bId: edge.targetId });
-                        setSelectedNodeId(null);
-                      }}
+                      onClick={() => handleSelectEdge(edge)}
                       className="cursor-pointer"
                     >
-                      {/* Invisible wider hit area for effortless hover/click */}
-                      <path d={edge.pathD} fill="none" stroke="transparent" strokeWidth={12} />
+                      {/* Área táctil amplia */}
+                      <path d={edge.pathD} fill="none" stroke="transparent" strokeWidth={13} />
 
                       <path
                         d={edge.pathD}
                         fill="none"
                         stroke={strokeColor}
                         strokeWidth={strokeWidth}
-                        strokeOpacity={dimmed ? 0.08 : isHovered || isPairSelected ? 1 : baseOpacity}
-                        strokeDasharray={edge.hasIncident ? '6 5' : undefined}
+                        strokeOpacity={finalOpacity}
+                        strokeDasharray={edge.hasIncident ? '7 5' : undefined}
                         markerEnd={markerEnd}
                       >
                         {edge.hasIncident && (
                           <animate
                             attributeName="stroke-dashoffset"
-                            from="22"
+                            from="24"
                             to="0"
-                            dur="1.15s"
+                            dur="1.1s"
                             repeatCount="indefinite"
                           />
                         )}
                       </path>
-
-                      {(isHovered || isPairSelected) && (
-                        <g transform={`translate(${edge.labelX}, ${edge.labelY})`} pointerEvents="none">
-                          <rect
-                            x="-22"
-                            y="-10"
-                            width="44"
-                            height="18"
-                            rx="4"
-                            fill="#0a0e15"
-                            stroke={strokeColor}
-                            strokeWidth="1"
-                          />
-                          <text
-                            x="0"
-                            y="3"
-                            textAnchor="middle"
-                            fill="#f1ece3"
-                            fontSize="10"
-                            fontFamily="monospace"
-                          >
-                            {edge.trust >= 0 ? `+${Math.round(edge.trust)}` : Math.round(edge.trust)}
-                          </text>
-                        </g>
-                      )}
                     </g>
                   );
                 })}
               </g>
 
-              {/* Character Nodes */}
-              <g>
+              {/* Aros de foco SVG alrededor de nodos seleccionados */}
+              <g pointerEvents="none">
                 {nodes.map((node) => {
                   const isSelected = selectedNodeId === node.id;
                   const isInPair =
                     selectedPair !== null &&
                     (selectedPair.aId === node.id || selectedPair.bId === node.id);
                   const isHovered = hoveredNodeId === node.id;
-                  const agentState = latestTurn?.world_state.agents[node.id];
+
+                  if (!isSelected && !isInPair && !isHovered) return null;
 
                   return (
+                    <circle
+                      key={`halo-${node.id}`}
+                      cx={node.x}
+                      cy={node.y}
+                      r={NODE_RADIUS + 6}
+                      fill="none"
+                      stroke="#f0b354"
+                      strokeWidth="1.6"
+                      strokeDasharray="3.5 3"
+                    />
+                  );
+                })}
+              </g>
+
+              {/* Etiquetas numéricas en el punto medio de aristas enfocadas */}
+              <g pointerEvents="none">
+                {focusedEdgesForLabels.map((edge) => {
+                  const strokeColor = EDGE_PALETTE[edge.tone];
+                  return (
                     <g
-                      key={node.id}
-                      transform={`translate(${node.x}, ${node.y})`}
-                      onMouseEnter={() => setHoveredNodeId(node.id)}
-                      onMouseLeave={() => setHoveredNodeId(null)}
-                      onClick={() => {
-                        playPaperRustle();
-                        if (selectedNodeId && selectedNodeId !== node.id) {
-                          setSelectedPair({ aId: selectedNodeId, bId: node.id });
-                          setSelectedNodeId(null);
-                        } else {
-                          setSelectedNodeId(node.id);
-                          setSelectedPair(null);
-                        }
-                      }}
-                      className="cursor-pointer"
+                      key={`lbl-${edge.id}`}
+                      transform={`translate(${edge.labelX}, ${edge.labelY})`}
                     >
-                      {(isSelected || isInPair || isHovered) && (
-                        <circle
-                          r={NODE_RADIUS + 6}
-                          fill="none"
-                          stroke="#e7b463"
-                          strokeWidth="1.5"
-                          strokeDasharray="3 3"
-                        />
-                      )}
-
-                      <circle
-                        r={NODE_RADIUS}
-                        fill="#111722"
-                        stroke={node.char.accent_color || '#d99b43'}
-                        strokeWidth={isSelected || isInPair ? 2.6 : 1.7}
+                      <rect
+                        x="-19"
+                        y="-9"
+                        width="38"
+                        height="17"
+                        rx="4"
+                        fill="#090d12"
+                        fillOpacity="0.94"
+                        stroke={strokeColor}
+                        strokeWidth="1"
                       />
-
                       <text
                         x="0"
-                        y="4"
+                        y="3"
                         textAnchor="middle"
-                        fill="#f3ead8"
-                        fontSize="11.5"
-                        fontFamily="serif"
-                        fontWeight="700"
+                        fill="#f4efe6"
+                        fontSize="10"
+                        fontFamily="monospace"
+                        fontWeight="600"
                       >
-                        {node.char.short_name.slice(0, 3).toUpperCase()}
+                        {formatTrustSigned(edge.trust)}
                       </text>
-
-                      {agentState?.secret_revealed && (
-                        <circle cx={NODE_RADIUS - 3} cy={-NODE_RADIUS + 3} r="5" fill="#b43b37" stroke="#090d12" strokeWidth="1.2" />
-                      )}
-
-                      <g transform={`translate(0, ${NODE_RADIUS + 14})`}>
-                        <rect
-                          x="-44"
-                          y="-9"
-                          width="88"
-                          height="16"
-                          rx="3"
-                          fill="#090d12"
-                          fillOpacity="0.88"
-                        />
-                        <text
-                          x="0"
-                          y="2.5"
-                          textAnchor="middle"
-                          fill={isSelected || isInPair ? '#f5dca8' : '#cbd5e1'}
-                          fontSize="10"
-                          fontFamily="monospace"
-                        >
-                          {node.char.short_name}
-                        </text>
-                      </g>
                     </g>
                   );
                 })}
               </g>
             </svg>
-          )}
 
-          {/* Legend */}
-          <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap items-center gap-3 rounded-lg border border-slate-800 bg-[#0b0f16]/90 px-3 py-1.5 font-mono text-[10px] text-slate-300">
-            <span className="flex items-center gap-1.5">
-              <span className="h-0.5 w-4 bg-[#4f8f6e]" />
-              Confianza alta (≥45)
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="h-0.5 w-4 bg-[#d99b43]" />
-              Confianza (≥20)
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="h-0.5 w-4 bg-[#5b697d]" />
-              Neutra
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="h-0.5 w-4 bg-[#b43b37]" />
-              Hostilidad (≤-20)
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="h-0.5 w-4 border-t-2 border-dashed border-rose-400" />
-              Delación / agitación reciente
-            </span>
-          </div>
-        </div>
-      </div>
+            {/* Capa HTML 1:1 en píxeles para nodos con CharacterEmblem */}
+            <div className="pointer-events-none absolute inset-0">
+              {nodes.map((node) => {
+                const isSelected = selectedNodeId === node.id;
+                const isInPair =
+                  selectedPair !== null &&
+                  (selectedPair.aId === node.id || selectedPair.bId === node.id);
+                const isHovered = hoveredNodeId === node.id;
+                const isConnected = focusedNodeIds.has(node.id);
+                const dimmed = hasAnyFocus && !isConnected;
+                const agentState = latestTurn?.world_state.agents[node.id];
+                const ringColor =
+                  isSelected || isInPair || isHovered
+                    ? '#f0b354'
+                    : node.char.accent_color || '#c99348';
+                const fallbackCode = getCharacterCode(node.char.short_name);
 
-      {/* Interactive Relationship Inspector */}
-      <aside className="flex flex-col justify-between rounded-xl border border-slate-800 bg-[#10151e] p-4 shadow-xl">
-        {pairDetails ? (
-          <div className="flex flex-col gap-4">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <div className="flex items-center gap-2 font-mono text-xs uppercase tracking-wider text-amber-300">
-                <ArrowLeftRight className="h-4 w-4" />
-                <span>Vínculo bilateral</span>
-              </div>
-              <span
-                className={cn(
-                  'rounded border px-2 py-0.5 font-mono text-[10px] uppercase',
-                  pairDetails.summary.colorClass
-                )}
-              >
-                {pairDetails.summary.label}
-              </span>
-            </div>
-
-            {/* A <-> B cards */}
-            <div className="grid grid-cols-1 gap-2.5">
-              <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#0b0f16] p-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <CharacterEmblem
-                    characterId={pairDetails.charA.id}
-                    isChaos={pairDetails.charA.is_chaos}
-                    size={30}
-                  />
-                  <div className="min-w-0">
-                    <div className="truncate text-xs font-medium text-slate-200">
-                      {pairDetails.charA.short_name} → {pairDetails.charB.short_name}
-                    </div>
-                    <div className="text-[11px] text-slate-400">Confianza emitida</div>
-                  </div>
-                </div>
-                <span
-                  className={cn(
-                    'font-mono text-base font-semibold',
-                    pairDetails.trustAB >= 20
-                      ? 'text-emerald-300'
-                      : pairDetails.trustAB <= -20
-                        ? 'text-rose-400'
-                        : 'text-slate-300'
-                  )}
-                >
-                  {pairDetails.trustAB >= 0
-                    ? `+${Math.round(pairDetails.trustAB)}`
-                    : Math.round(pairDetails.trustAB)}
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#0b0f16] p-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <CharacterEmblem
-                    characterId={pairDetails.charB.id}
-                    isChaos={pairDetails.charB.is_chaos}
-                    size={30}
-                  />
-                  <div className="min-w-0">
-                    <div className="truncate text-xs font-medium text-slate-200">
-                      {pairDetails.charB.short_name} → {pairDetails.charA.short_name}
-                    </div>
-                    <div className="text-[11px] text-slate-400">Confianza recíproca</div>
-                  </div>
-                </div>
-                <span
-                  className={cn(
-                    'font-mono text-base font-semibold',
-                    pairDetails.trustBA >= 20
-                      ? 'text-emerald-300'
-                      : pairDetails.trustBA <= -20
-                        ? 'text-rose-400'
-                        : 'text-slate-300'
-                  )}
-                >
-                  {pairDetails.trustBA >= 0
-                    ? `+${Math.round(pairDetails.trustBA)}`
-                    : Math.round(pairDetails.trustBA)}
-                </span>
-              </div>
-            </div>
-
-            {/* Active Debts */}
-            <div>
-              <div className="mb-2 flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-slate-400">
-                <Coins className="h-3.5 w-3.5 text-amber-400" />
-                Deudas activas ({pairDetails.debts.length})
-              </div>
-              {pairDetails.debts.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-slate-800 p-2.5 text-xs text-slate-500">
-                  Sin pagarés pendientes entre ambos.
-                </p>
-              ) : (
-                <div className="flex flex-col gap-1.5">
-                  {pairDetails.debts.map((debt) => {
-                    const creditor = charById.get(debt.creditor_id)?.short_name ?? debt.creditor_id;
-                    const debtor = charById.get(debt.debtor_id)?.short_name ?? debt.debtor_id;
-                    return (
-                      <div
-                        key={debt.id}
-                        className="flex items-center justify-between rounded border border-amber-500/30 bg-amber-950/20 px-2.5 py-1.5 text-xs"
-                      >
-                        <span className="text-slate-200">
-                          {debtor} debe a {creditor}
-                        </span>
-                        <span className="font-mono text-amber-300">
-                          {debt.amount} zł {debt.defaulted ? '(Mora)' : `(T${debt.due_turn})`}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Pair Actions History */}
-            <div>
-              <div className="mb-2 flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-slate-400">
-                <GitCompare className="h-3.5 w-3.5 text-sky-400" />
-                Últimas acciones cruzadas
-              </div>
-              {pairDetails.interactions.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-slate-800 p-2.5 text-xs text-slate-500">
-                  Aún no registran acciones directas entre sí.
-                </p>
-              ) : (
-                <div className="flex max-h-44 flex-col gap-1.5 overflow-y-auto pr-1">
-                  {pairDetails.interactions.map((ev, idx) => {
-                    const actorName =
-                      (ev.actor_id && charById.get(ev.actor_id)?.short_name) || ev.actor_id;
-                    return (
-                      <div
-                        key={ev.id ?? `${ev.turn_number}-${idx}`}
-                        className="rounded border border-slate-800 bg-[#0b0f16] p-2 text-xs"
-                      >
-                        <div className="flex items-center justify-between font-mono text-[10px] text-slate-400">
-                          <span>
-                            T{ev.turn_number} · {actorName} ·{' '}
-                            <span className="text-amber-300">{ev.action_type}</span>
-                          </span>
-                          <span
-                            className={
-                              ev.trust_delta >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                            }
-                          >
-                            {ev.trust_delta >= 0 ? `+${ev.trust_delta}` : ev.trust_delta}
-                          </span>
-                        </div>
-                        <p className="mt-1 text-slate-300">{ev.resolution_text}</p>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
-        ) : selectedNodeId && charById.get(selectedNodeId) ? (
-          <div className="flex flex-col gap-4">
-            {(() => {
-              const focusChar = charById.get(selectedNodeId)!;
-              return (
-                <>
-                  <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                    <div className="flex items-center gap-2.5">
-                      <CharacterEmblem
-                        characterId={focusChar.id}
-                        isChaos={focusChar.is_chaos}
-                        size={38}
-                      />
-                      <div>
-                        <h3 className="font-serif text-lg font-semibold text-amber-100">
-                          {focusChar.name}
-                        </h3>
-                        <p className="text-xs text-slate-400">{focusChar.ethical_doctrine}</p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setInspectedCharacter(focusChar.id)}
-                      className="rounded border border-amber-500/40 px-2 py-1 font-mono text-[10px] text-amber-200 hover:bg-amber-500/15"
+                return (
+                  <button
+                    key={node.id}
+                    type="button"
+                    data-character-code={fallbackCode}
+                    onMouseEnter={() => setHoveredNodeId(node.id)}
+                    onMouseLeave={() => setHoveredNodeId(null)}
+                    onClick={() => handleSelectNode(node.id)}
+                    aria-label={`Inspeccionar a ${node.char.name}`}
+                    style={{
+                      left: `${node.x}px`,
+                      top: `${node.y}px`,
+                      transform: 'translate(-50%, -50%)',
+                    }}
+                    className={cn(
+                      'pointer-events-auto absolute flex h-[46px] w-[46px] cursor-pointer items-center justify-center rounded-full transition-opacity duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f0b354]',
+                      dimmed ? 'opacity-30 hover:opacity-95' : 'opacity-100',
+                    )}
+                  >
+                    <span
+                      className="flex h-[46px] w-[46px] items-center justify-center rounded-full bg-[#101620] shadow-[0_6px_18px_rgba(0,0,0,0.65)] transition-transform duration-150 hover:scale-105"
+                      style={{
+                        border: `${isSelected || isInPair ? 2.5 : 1.75}px solid ${ringColor}`,
+                      }}
                     >
-                      <ScrollText className="inline h-3 w-3 mr-1" />
-                      Expediente
-                    </button>
-                  </div>
+                      <CharacterEmblem
+                        characterId={node.char.id}
+                        isChaos={node.char.is_chaos}
+                        size={34}
+                        className={node.char.is_chaos ? undefined : 'rounded-full border-0 bg-transparent'}
+                      />
+                    </span>
 
-                  <p className="text-xs text-slate-400">
-                    Selecciona otro nodo en el grafo o pulsa una fila para comparar el vínculo
-                    asimétrico <code className="text-amber-300">A → B</code> y{' '}
-                    <code className="text-amber-300">B → A</code>.
-                  </p>
+                    {agentState?.secret_revealed && (
+                      <span
+                        title="Secreto revelado"
+                        className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-[1.5px] border-[#090d12] bg-[#e0524d] shadow"
+                      />
+                    )}
 
-                  <div className="flex max-h-72 flex-col gap-1.5 overflow-y-auto pr-1">
-                    {selectedNodeConnections.map(({ other, outgoing, incoming }) => (
-                      <button
-                        key={other.id}
-                        type="button"
-                        onClick={() => setSelectedPair({ aId: focusChar.id, bId: other.id })}
-                        className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#0b0f16] px-2.5 py-2 text-left text-xs transition hover:border-amber-500/40"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <CharacterEmblem
-                            characterId={other.id}
-                            isChaos={other.is_chaos}
-                            size={24}
-                          />
-                          <span className="truncate text-slate-200">{other.short_name}</span>
-                        </div>
-                        <div className="flex items-center gap-2 font-mono text-[11px]">
-                          <span
-                            className={
-                              outgoing >= 20
-                                ? 'text-emerald-300'
-                                : outgoing <= -20
-                                  ? 'text-rose-400'
-                                  : 'text-slate-400'
-                            }
-                          >
-                            →{outgoing >= 0 ? `+${Math.round(outgoing)}` : Math.round(outgoing)}
-                          </span>
-                          <span className="text-slate-600">/</span>
-                          <span
-                            className={
-                              incoming >= 20
-                                ? 'text-emerald-300'
-                                : incoming <= -20
-                                  ? 'text-rose-400'
-                                  : 'text-slate-400'
-                            }
-                          >
-                            ←{incoming >= 0 ? `+${Math.round(incoming)}` : Math.round(incoming)}
-                          </span>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                </>
-              );
-            })()}
-          </div>
-        ) : (
-          <div className="flex flex-col items-center justify-center gap-3 py-12 text-center">
-            <div className="rounded-full border border-slate-800 bg-[#0b0f16] p-3 text-amber-400">
-              <Eye className="h-6 w-6" />
+                    <span
+                      className={cn(
+                        'pointer-events-none absolute left-1/2 top-full mt-1.5 -translate-x-1/2 whitespace-nowrap rounded border px-1.5 py-0.5 font-mono text-[10.5px] leading-none shadow-md',
+                        isSelected || isInPair || isHovered
+                          ? 'border-[#f0b354]/60 bg-[#090d12]/95 text-[#f7e3bd]'
+                          : 'border-slate-800/90 bg-[#090d12]/90 text-slate-200',
+                      )}
+                    >
+                      {node.char.short_name}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
-            <div>
-              <h3 className="font-serif text-lg text-amber-100">Inspector de Lealtades</h3>
-              <p className="mt-1 text-xs leading-relaxed text-slate-400">
-                Pasa el cursor o haz clic sobre cualquier curva Bézier para inspeccionar la
-                confianza asimétrica, deudas activas y delaciones recientes.
-              </p>
-            </div>
-            <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#0b0f16] px-3 py-2 text-[11px] text-slate-400">
-              <AlertCircle className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-              <span>Cada par tiene dos curvas opuestas: A → B y B → A.</span>
-            </div>
-          </div>
+          </>
         )}
 
-        <div className="mt-4 border-t border-slate-800/80 pt-3 font-mono text-[10px] text-slate-500">
-          Doble clic en dos nodos seguidos o clic directo en una arista fija la relación.
+        {/* Drawer lateral plegable derecho dentro del escenario del grafo */}
+        <AnimatePresence>
+          {isDrawerOpen && (
+            <motion.aside
+              initial={{ x: '100%', opacity: 0 }}
+              animate={{ x: 0, opacity: 1 }}
+              exit={{ x: '100%', opacity: 0 }}
+              transition={{ type: 'spring', stiffness: 340, damping: 32 }}
+              className="absolute inset-y-0 right-0 z-20 flex w-[min(360px,92vw)] flex-col border-l border-[#b6a78d]/20 bg-[#0e131b]/95 shadow-2xl backdrop-blur-md"
+              aria-label="Detalle bilateral de lealtades"
+            >
+              <div className="shrink-0 flex items-center justify-between border-b border-slate-800/90 px-4 py-3">
+                <div className="flex items-center gap-2 font-mono text-xs uppercase tracking-wider text-[#f0b354]">
+                  <ArrowLeftRight className="h-4 w-4" />
+                  <span>Detalle bilateral</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsDrawerOpen(false)}
+                  aria-label="Cerrar detalle bilateral"
+                  className="rounded border border-slate-800 bg-[#090d12] p-1 text-slate-400 transition hover:border-slate-600 hover:text-slate-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-4">
+                {pairDetails ? (
+                  <div className="flex flex-col gap-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[11px] uppercase tracking-wider text-slate-400">
+                        Asimetría A ↔ B
+                      </span>
+                      <span
+                        className={cn(
+                          'rounded border px-2 py-0.5 font-mono text-[10px] uppercase',
+                          pairDetails.summary.colorClass,
+                        )}
+                      >
+                        {pairDetails.summary.label}
+                      </span>
+                    </div>
+
+                    {/* Tarjetas A -> B y B -> A */}
+                    <div className="grid grid-cols-1 gap-2.5">
+                      <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#0a0e15] p-3">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <CharacterEmblem
+                            characterId={pairDetails.charA.id}
+                            isChaos={pairDetails.charA.is_chaos}
+                            size={30}
+                          />
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-medium text-slate-100">
+                              {pairDetails.charA.short_name} → {pairDetails.charB.short_name}
+                            </div>
+                            <div className="text-[11px] text-slate-400">Confianza emitida</div>
+                          </div>
+                        </div>
+                        <span
+                          className={cn(
+                            'font-mono text-base font-semibold',
+                            pairDetails.trustAB >= 20
+                              ? 'text-[#34d399]'
+                              : pairDetails.trustAB <= -20
+                                ? 'text-[#e0524d]'
+                                : 'text-slate-300',
+                          )}
+                        >
+                          {formatTrustSigned(pairDetails.trustAB)}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#0a0e15] p-3">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <CharacterEmblem
+                            characterId={pairDetails.charB.id}
+                            isChaos={pairDetails.charB.is_chaos}
+                            size={30}
+                          />
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-medium text-slate-100">
+                              {pairDetails.charB.short_name} → {pairDetails.charA.short_name}
+                            </div>
+                            <div className="text-[11px] text-slate-400">Confianza recíproca</div>
+                          </div>
+                        </div>
+                        <span
+                          className={cn(
+                            'font-mono text-base font-semibold',
+                            pairDetails.trustBA >= 20
+                              ? 'text-[#34d399]'
+                              : pairDetails.trustBA <= -20
+                                ? 'text-[#e0524d]'
+                                : 'text-slate-300',
+                          )}
+                        >
+                          {formatTrustSigned(pairDetails.trustBA)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Botones de expediente */}
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setInspectedCharacter(pairDetails.charA.id)}
+                        className="inline-flex items-center justify-center gap-1.5 rounded border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 font-mono text-[10.5px] text-amber-200 transition hover:bg-amber-500/20"
+                      >
+                        <ScrollText className="h-3 w-3 shrink-0" />
+                        <span className="truncate">{pairDetails.charA.short_name}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setInspectedCharacter(pairDetails.charB.id)}
+                        className="inline-flex items-center justify-center gap-1.5 rounded border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 font-mono text-[10.5px] text-amber-200 transition hover:bg-amber-500/20"
+                      >
+                        <ScrollText className="h-3 w-3 shrink-0" />
+                        <span className="truncate">{pairDetails.charB.short_name}</span>
+                      </button>
+                    </div>
+
+                    {/* Deudas activas */}
+                    <div>
+                      <div className="mb-2 flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-slate-400">
+                        <Coins className="h-3.5 w-3.5 text-[#f0b354]" />
+                        <span>Deudas activas ({pairDetails.debts.length})</span>
+                      </div>
+                      {pairDetails.debts.length === 0 ? (
+                        <p className="rounded-lg border border-dashed border-slate-800 p-2.5 text-xs text-slate-400">
+                          Sin pagarés pendientes entre ambos.
+                        </p>
+                      ) : (
+                        <div className="flex flex-col gap-1.5">
+                          {pairDetails.debts.map((debt) => {
+                            const creditor =
+                              charById.get(debt.creditor_id)?.short_name ?? debt.creditor_id;
+                            const debtor =
+                              charById.get(debt.debtor_id)?.short_name ?? debt.debtor_id;
+                            return (
+                              <div
+                                key={debt.id}
+                                className="flex items-center justify-between rounded border border-amber-500/30 bg-amber-950/20 px-2.5 py-1.5 text-xs"
+                              >
+                                <span className="text-slate-200">
+                                  {debtor} debe a {creditor}
+                                </span>
+                                <span className="font-mono text-[#f0b354]">
+                                  {debt.amount} zł{' '}
+                                  {debt.defaulted ? '(Mora)' : `(T${debt.due_turn})`}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Últimas acciones cruzadas */}
+                    <div>
+                      <div className="mb-2 flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-slate-400">
+                        <GitCompare className="h-3.5 w-3.5 text-sky-400" />
+                        <span>Últimas acciones cruzadas</span>
+                      </div>
+                      {pairDetails.interactions.length === 0 ? (
+                        <p className="rounded-lg border border-dashed border-slate-800 p-2.5 text-xs text-slate-400">
+                          Aún no registran acciones directas entre sí.
+                        </p>
+                      ) : (
+                        <div className="flex flex-col gap-1.5">
+                          {pairDetails.interactions.map((ev, idx) => {
+                            const actorName =
+                              (ev.actor_id && charById.get(ev.actor_id)?.short_name) ||
+                              ev.actor_id;
+                            return (
+                              <div
+                                key={ev.id ?? `${ev.turn_number}-${idx}`}
+                                className="rounded border border-slate-800 bg-[#0a0e15] p-2 text-xs"
+                              >
+                                <div className="flex items-center justify-between font-mono text-[10px] text-slate-400">
+                                  <span>
+                                    T{ev.turn_number} · {actorName} ·{' '}
+                                    <span className="text-[#f0b354]">{ev.action_type}</span>
+                                  </span>
+                                  <span
+                                    className={
+                                      ev.trust_delta >= 0 ? 'text-[#34d399]' : 'text-[#e0524d]'
+                                    }
+                                  >
+                                    {formatTrustSigned(ev.trust_delta)}
+                                  </span>
+                                </div>
+                                <p className="mt-1 text-slate-300">{ev.resolution_text}</p>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ) : selectedNodeId && charById.get(selectedNodeId) ? (
+                  (() => {
+                    const focusChar = charById.get(selectedNodeId)!;
+                    return (
+                      <div className="flex flex-col gap-4">
+                        <div className="flex items-start justify-between gap-2 border-b border-slate-800 pb-3">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <CharacterEmblem
+                              characterId={focusChar.id}
+                              isChaos={focusChar.is_chaos}
+                              size={38}
+                            />
+                            <div className="min-w-0">
+                              <h3 className="truncate font-serif text-lg font-semibold text-amber-100">
+                                {focusChar.name}
+                              </h3>
+                              <p className="truncate text-xs text-slate-400">
+                                {focusChar.ethical_doctrine}
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setInspectedCharacter(focusChar.id)}
+                            className="inline-flex shrink-0 items-center gap-1 rounded border border-amber-500/40 px-2 py-1 font-mono text-[10px] text-amber-200 transition hover:bg-amber-500/15"
+                          >
+                            <ScrollText className="h-3 w-3" />
+                            <span>Expediente</span>
+                          </button>
+                        </div>
+
+                        <p className="text-xs text-slate-400">
+                          Selecciona un segundo nodo en el grafo o pulsa una fila para inspeccionar
+                          el par asimétrico <code className="text-[#f0b354]">A → B</code> vs{' '}
+                          <code className="text-[#f0b354]">B → A</code>.
+                        </p>
+
+                        <div className="flex flex-col gap-1.5">
+                          {selectedNodeConnections.map(({ other, outgoing, incoming }) => (
+                            <button
+                              key={other.id}
+                              type="button"
+                              onClick={() => {
+                                playPaperRustle();
+                                setSelectedPair({ aId: focusChar.id, bId: other.id });
+                                setSelectedNodeId(null);
+                              }}
+                              className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#0a0e15] px-2.5 py-2 text-left text-xs transition hover:border-amber-500/45"
+                            >
+                              <div className="flex min-w-0 items-center gap-2">
+                                <CharacterEmblem
+                                  characterId={other.id}
+                                  isChaos={other.is_chaos}
+                                  size={24}
+                                />
+                                <span className="truncate text-slate-200">{other.short_name}</span>
+                              </div>
+                              <div className="flex items-center gap-2 font-mono text-[11px]">
+                                <span
+                                  className={
+                                    outgoing >= 20
+                                      ? 'text-[#34d399]'
+                                      : outgoing <= -20
+                                        ? 'text-[#e0524d]'
+                                        : 'text-slate-400'
+                                  }
+                                >
+                                  →{formatTrustSigned(outgoing)}
+                                </span>
+                                <span className="text-slate-600">/</span>
+                                <span
+                                  className={
+                                    incoming >= 20
+                                      ? 'text-[#34d399]'
+                                      : incoming <= -20
+                                        ? 'text-[#e0524d]'
+                                        : 'text-slate-400'
+                                  }
+                                >
+                                  ←{formatTrustSigned(incoming)}
+                                </span>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()
+                ) : (
+                  <div className="flex flex-col items-center justify-center gap-3 py-12 text-center">
+                    <div className="rounded-full border border-slate-800 bg-[#0a0e15] p-3 text-[#f0b354]">
+                      <Eye className="h-6 w-6" />
+                    </div>
+                    <div>
+                      <h3 className="font-serif text-lg text-amber-100">Inspector de Lealtades</h3>
+                      <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                        Haz clic sobre cualquier nodo o curva Bézier para inspeccionar la confianza
+                        asimétrica <code className="text-[#f0b354]">A → B</code> vs{' '}
+                        <code className="text-[#f0b354]">B → A</code>, deudas activas y delaciones.
+                      </p>
+                    </div>
+                    <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#0a0e15] px-3 py-2 text-[11px] text-slate-400">
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[#f0b354]" />
+                      <span>Cada par posee dos curvas opuestas: A → B y B → A.</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="shrink-0 border-t border-slate-800/80 px-4 py-2.5 font-mono text-[10px] text-slate-400">
+                Clic en dos nodos seguidos o en una arista fija la relación bilateral.
+              </div>
+            </motion.aside>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {/* Leyenda fija inferior FUERA del lienzo SVG */}
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-t border-[#b6a78d]/15 bg-[#0e1218] px-4 py-2 font-mono text-[10.5px] text-slate-300">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <span className="flex items-center gap-1.5">
+            <span className="h-0.5 w-4 rounded bg-[#34d399]" />
+            <span>Confianza alta (≥45)</span>
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="h-0.5 w-4 rounded bg-[#f0b354]" />
+            <span>Confianza (≥20)</span>
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="h-0.5 w-4 rounded bg-[#7b8fa8]" />
+            <span>Neutra</span>
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="h-0.5 w-4 rounded bg-[#e0524d]" />
+            <span>Hostilidad (≤-20)</span>
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="h-0.5 w-4 border-t-2 border-dashed border-[#e0524d]" />
+            <span>Rumor / delación reciente</span>
+          </span>
         </div>
-      </aside>
+
+        <span className="text-[10px] text-slate-400">
+          Pasa el ratón o haz clic en un nodo/arista para aislar sus vínculos
+        </span>
+      </div>
     </div>
   );
 }

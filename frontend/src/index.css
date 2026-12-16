@@ -106,3 +106,28 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+.archival-drawer {
+  background: linear-gradient(180deg, rgba(18, 16, 14, 0.98) 0%, rgba(13, 12, 11, 0.99) 100%);
+  border-left: 1px solid rgba(182, 167, 141, 0.22);
+  box-shadow:
+    -18px 0 48px -12px rgba(0, 0, 0, 0.88),
+    inset 1px 0 0 rgba(231, 220, 198, 0.05);
+}
+
+.archival-modal {
+  background: linear-gradient(180deg, rgba(21, 19, 17, 0.98) 0%, rgba(14, 12, 11, 0.99) 100%);
+  border: 1px solid rgba(201, 147, 72, 0.3);
+  box-shadow:
+    0 24px 64px -16px rgba(0, 0, 0, 0.92),
+    inset 0 1px 0 rgba(231, 220, 198, 0.06);
+}
+
+.archival-popover {
+  background: rgba(21, 19, 17, 0.97);
+  border: 1px solid rgba(182, 167, 141, 0.24);
+  box-shadow:
+    0 16px 38px -10px rgba(0, 0, 0, 0.86),
+    inset 0 1px 0 rgba(231, 220, 198, 0.05);
+  backdrop-filter: blur(8px);
+}

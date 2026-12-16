@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
   BarChart3,
@@ -14,39 +15,138 @@ import { CastGallery } from './components/cast/CastGallery';
 import { CharacterDossierModal } from './components/cast/CharacterDossierModal';
 import { ChronicleFeed } from './components/chronicle/ChronicleFeed';
 import { SocialGraph } from './components/graph/SocialGraph';
+import { InspectorDrawer } from './components/inspector/InspectorDrawer';
+import { CommandBar } from './components/layout/CommandBar';
 import { FooterBar } from './components/layout/FooterBar';
 import { HeaderBar } from './components/layout/HeaderBar';
 import { DistrictMap } from './components/map/DistrictMap';
+import { GuidedTutorial } from './components/tutorial/GuidedTutorial';
 import { UkazConsole } from './components/ukaz/UkazConsole';
 import { cn } from './lib/cn';
 import { useLedgerStore, type StageTab } from './store/useLedgerStore';
 
-const STAGE_TABS: Array<{ id: StageTab; label: string; icon: typeof MapIcon }> = [
-  { id: 'map', label: 'Mapa Táctico', icon: MapIcon },
-  { id: 'graph', label: 'Grafo Social', icon: Network },
-  { id: 'archive', label: 'Archivo y Analítica', icon: BarChart3 },
+const STAGE_TABS: Array<{
+  id: StageTab;
+  label: string;
+  tourId: string;
+  icon: typeof MapIcon;
+}> = [
+  { id: 'map', label: 'Mapa Táctico', tourId: 'tab-map', icon: MapIcon },
+  { id: 'graph', label: 'Grafo Social', tourId: 'tab-graph', icon: Network },
+  { id: 'archive', label: 'Archivo y Analítica', tourId: 'tab-archive', icon: BarChart3 },
 ];
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') {
+    return true;
+  }
+  return target.isContentEditable;
+}
 
 export function App() {
   const bootstrap = useLedgerStore((s) => s.bootstrap);
   const activeView = useLedgerStore((s) => s.activeView);
   const activeTimeline = useLedgerStore((s) => s.activeTimeline);
   const activeStageTab = useLedgerStore((s) => s.activeStageTab);
-  const setActiveStageTab = useLedgerStore((s) => s.setActiveStageTab);
+  const activeDrawer = useLedgerStore((s) => s.activeDrawer);
+  const inspectedCharacterId = useLedgerStore((s) => s.inspectedCharacterId);
+  const tutorialOpen = useLedgerStore((s) => s.tutorialOpen);
   const errorBanner = useLedgerStore((s) => s.errorBanner);
-  const clearError = useLedgerStore((s) => s.clearError);
   const shutdownState = useLedgerStore((s) => s.shutdownState);
+
+  const setActiveStageTab = useLedgerStore((s) => s.setActiveStageTab);
+  const toggleDrawer = useLedgerStore((s) => s.toggleDrawer);
+  const closeDrawer = useLedgerStore((s) => s.closeDrawer);
+  const closeTutorial = useLedgerStore((s) => s.closeTutorial);
+  const clearError = useLedgerStore((s) => s.clearError);
   const cancelShutdown = useLedgerStore((s) => s.cancelShutdown);
   const confirmShutdown = useLedgerStore((s) => s.confirmShutdown);
+
+  const [chronicleState, setChronicleState] = useState<{
+    timelineId: string | null;
+    expanded: boolean;
+  }>({ timelineId: null, expanded: false });
 
   useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
 
   const showWorkspace = activeView === 'workspace' && activeTimeline !== null;
+  const currentTimelineId = activeTimeline?.id ?? null;
+  const chronicleExpanded =
+    showWorkspace &&
+    chronicleState.timelineId === currentTimelineId &&
+    chronicleState.expanded;
+
+  // Global keyboard shortcuts in workspace: U, C, I, R, Escape
+  useEffect(() => {
+    if (!showWorkspace) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (isEditableElement(document.activeElement) || isEditableElement(event.target)) {
+        return;
+      }
+      if (shutdownState !== 'idle' || inspectedCharacterId !== null) {
+        return;
+      }
+
+      if (tutorialOpen) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          closeTutorial(true);
+        }
+        return;
+      }
+
+      if (event.key === 'Escape') {
+        if (activeDrawer !== 'none') {
+          event.preventDefault();
+          closeDrawer();
+        }
+        return;
+      }
+
+      const key = event.key.toLowerCase();
+      if (key === 'u') {
+        event.preventDefault();
+        toggleDrawer('ukaz');
+      } else if (key === 'c') {
+        event.preventDefault();
+        toggleDrawer('chronicle');
+      } else if (key === 'i') {
+        event.preventDefault();
+        toggleDrawer('inspector');
+      } else if (key === 'r') {
+        event.preventDefault();
+        toggleDrawer('archive');
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    showWorkspace,
+    shutdownState,
+    inspectedCharacterId,
+    tutorialOpen,
+    activeDrawer,
+    toggleDrawer,
+    closeDrawer,
+    closeTutorial,
+  ]);
 
   return (
-    <div className="relative flex min-h-screen flex-col bg-[#0d0c0b] text-[#e7dcc6]">
+    <div
+      className={cn(
+        'relative flex flex-col bg-[#0d0c0b] text-[#e7dcc6]',
+        showWorkspace ? 'h-screen w-screen overflow-hidden' : 'min-h-screen',
+      )}
+    >
       {/* Textura sutil de papel de archivo con <feTurbulence> */}
       <svg
         className="pointer-events-none fixed inset-0 z-0 h-full w-full opacity-[0.045] mix-blend-overlay"
@@ -69,20 +169,25 @@ export function App() {
         aria-hidden="true"
       />
 
-      <div className="relative z-10 flex min-h-screen flex-col">
+      <div
+        className={cn(
+          'relative z-10 flex flex-col',
+          showWorkspace ? 'h-full w-full overflow-hidden' : 'min-h-screen',
+        )}
+      >
         <HeaderBar />
 
         {errorBanner && (
-          <div className="border-b border-[#8f2d2a]/60 bg-[#2b1211]/90 px-4 py-2.5">
-            <div className="mx-auto flex max-w-[1600px] items-center justify-between gap-3 text-xs text-[#f6dedc]">
-              <div className="flex items-center gap-2">
+          <div className="shrink-0 border-b border-[#8f2d2a]/60 bg-[#2b1211]/92 px-4 py-2">
+            <div className="mx-auto flex max-w-[1920px] items-center justify-between gap-3 text-xs text-[#f6dedc]">
+              <div className="flex min-w-0 items-center gap-2">
                 <AlertCircle className="h-4 w-4 shrink-0 text-[#e07a75]" />
-                <span>{errorBanner}</span>
+                <span className="truncate">{errorBanner}</span>
               </div>
               <button
                 type="button"
                 onClick={clearError}
-                className="rounded-sm p-1 text-[#f6dedc]/80 transition hover:bg-black/25 hover:text-white"
+                className="shrink-0 rounded-sm p-1 text-[#f6dedc]/80 transition hover:bg-black/25 hover:text-white"
                 aria-label="Descartar aviso"
               >
                 <X className="h-3.5 w-3.5" />
@@ -91,57 +196,183 @@ export function App() {
           </div>
         )}
 
-        <main className="flex-1">
-          {!showWorkspace ? (
-            <CastGallery />
-          ) : (
-            <div className="mx-auto grid w-full max-w-[1600px] gap-5 px-4 py-5 sm:px-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(360px,0.95fr)]">
-              {/* Escenario izquierdo: Mapa / Grafo / Archivo */}
-              <section className="flex min-w-0 flex-col gap-3">
-                <nav
-                  aria-label="Vistas del escenario"
-                  className="archival-panel flex flex-wrap items-center gap-1.5 rounded-sm p-1.5"
-                >
-                  {STAGE_TABS.map((tab) => {
-                    const Icon = tab.icon;
-                    const active = activeStageTab === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        onClick={() => setActiveStageTab(tab.id)}
+        {!showWorkspace ? (
+          <>
+            <main className="flex-1">
+              <CastGallery />
+            </main>
+            <FooterBar />
+          </>
+        ) : (
+          <>
+            {/* Barra compacta de vistas del escenario */}
+            <div
+              data-tour="stage-tabs"
+              className="flex h-[38px] shrink-0 items-center justify-between gap-3 border-b border-[#b6a78d]/15 bg-[#12100e]/95 px-4"
+            >
+              <nav aria-label="Vistas del escenario" className="flex items-center gap-1">
+                {STAGE_TABS.map((tab) => {
+                  const Icon = tab.icon;
+                  const active = activeStageTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      data-tour={tab.tourId}
+                      onClick={() => setActiveStageTab(tab.id)}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-sm px-3 py-1 text-xs font-medium transition',
+                        active
+                          ? 'border border-[#c99348]/55 bg-[#1c1916] text-[#c99348] shadow-[inset_0_1px_0_rgba(231,220,198,0.06)]'
+                          : 'border border-transparent text-[#b6a78d] hover:bg-[#181512] hover:text-[#e7dcc6]',
+                      )}
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0" />
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
+
+              <p className="hidden truncate font-mono text-[10px] tracking-wide text-[#b6a78d]/60 lg:block">
+                Erick Basurto Valdivieso · Google Antigravity (v2.10.0) powered by Gemini 4 Neon
+              </p>
+            </div>
+
+            {/* Escenario central 100% ancho y alto + Drawers exclusivos */}
+            <main className="relative min-h-0 flex-1 overflow-hidden">
+              <div className="h-full w-full">
+                {activeStageTab === 'map' && (
+                  <div data-tour="district-map" className="h-full w-full">
+                    <DistrictMap />
+                  </div>
+                )}
+                {activeStageTab === 'graph' && (
+                  <div className="h-full w-full">
+                    <SocialGraph />
+                  </div>
+                )}
+                {activeStageTab === 'archive' && (
+                  <div className="h-full w-full overflow-y-auto">
+                    <TimelineArchive mode="stage" />
+                  </div>
+                )}
+              </div>
+
+              <AnimatePresence>
+                {activeDrawer !== 'none' && (
+                  <motion.div
+                    key="drawer-layer"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.16 }}
+                    className="absolute inset-0 z-30"
+                  >
+                    {/* Backdrop translúcido sutil */}
+                    <button
+                      type="button"
+                      aria-label="Cerrar panel superpuesto"
+                      onClick={closeDrawer}
+                      className="absolute inset-0 h-full w-full cursor-default bg-black/45 backdrop-blur-[1px]"
+                    />
+
+                    {activeDrawer === 'ukaz' && (
+                      <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-3">
+                        <motion.div
+                          key="drawer-ukaz"
+                          role="dialog"
+                          aria-modal="true"
+                          aria-label="Consola de decretos Ukaz"
+                          initial={{ opacity: 0, scale: 0.97, y: 10 }}
+                          animate={{ opacity: 1, scale: 1, y: 0 }}
+                          exit={{ opacity: 0, scale: 0.97, y: 10 }}
+                          transition={{ duration: 0.18, ease: 'easeOut' }}
+                          className="archival-panel pointer-events-auto relative flex h-[min(760px,calc(100%-1.5rem))] w-[min(920px,calc(100%-2rem))] flex-col overflow-hidden rounded-sm border-[#c99348]/40 shadow-[0_28px_70px_rgba(0,0,0,0.92)]"
+                        >
+                          <UkazConsole />
+                        </motion.div>
+                      </div>
+                    )}
+
+                    {activeDrawer === 'chronicle' && (
+                      <motion.aside
+                        key="drawer-chronicle"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label="Crónica de deliberaciones"
+                        initial={{ x: '100%' }}
+                        animate={{ x: 0 }}
+                        exit={{ x: '100%' }}
+                        transition={{ duration: 0.22, ease: 'easeOut' }}
                         className={cn(
-                          'inline-flex flex-1 items-center justify-center gap-2 rounded-sm px-3 py-2 text-xs font-medium transition sm:flex-initial',
-                          active
-                            ? 'border border-[#c99348]/60 bg-[#1c1916] text-[#c99348] shadow-[inset_0_1px_0_rgba(231,220,198,0.06)]'
-                            : 'border border-transparent text-[#b6a78d] hover:bg-[#151311] hover:text-[#e7dcc6]',
+                          'absolute bottom-0 right-0 top-0 flex h-full flex-col border-l border-[#b6a78d]/25 bg-[#12100e]/98 shadow-[-20px_0_50px_rgba(0,0,0,0.85)] transition-[width] duration-200',
+                          chronicleExpanded ? 'w-[min(980px,95vw)]' : 'w-[min(680px,92vw)]',
                         )}
                       >
-                        <Icon className="h-3.5 w-3.5" />
-                        <span>{tab.label}</span>
-                      </button>
-                    );
-                  })}
-                </nav>
+                        <div className="min-h-0 flex-1 overflow-hidden">
+                          <ChronicleFeed
+                            expanded={chronicleExpanded}
+                            onToggleExpand={() =>
+                              setChronicleState((prev) => ({
+                                timelineId: currentTimelineId,
+                                expanded:
+                                  prev.timelineId === currentTimelineId
+                                    ? !prev.expanded
+                                    : true,
+                              }))
+                            }
+                          />
+                        </div>
+                      </motion.aside>
+                    )}
 
-                <div className="min-w-0 flex-1">
-                  {activeStageTab === 'map' && <DistrictMap />}
-                  {activeStageTab === 'graph' && <SocialGraph />}
-                  {activeStageTab === 'archive' && <TimelineArchive />}
-                </div>
-              </section>
+                    {activeDrawer === 'inspector' && (
+                      <motion.aside
+                        key="drawer-inspector"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label="Inspector táctico"
+                        initial={{ x: '100%' }}
+                        animate={{ x: 0 }}
+                        exit={{ x: '100%' }}
+                        transition={{ duration: 0.2, ease: 'easeOut' }}
+                        className="absolute bottom-0 right-0 top-0 flex h-full w-[min(420px,92vw)] flex-col border-l border-[#b6a78d]/25 bg-[#12100e]/98 shadow-[-20px_0_50px_rgba(0,0,0,0.85)]"
+                      >
+                        <div className="min-h-0 flex-1 overflow-hidden">
+                          <InspectorDrawer />
+                        </div>
+                      </motion.aside>
+                    )}
 
-              {/* Columna derecha: Consola de Ukaz + Crónica en vivo */}
-              <aside className="flex min-w-0 flex-col gap-4">
-                <UkazConsole />
-                <ChronicleFeed />
-              </aside>
-            </div>
-          )}
-        </main>
+                    {activeDrawer === 'archive' && (
+                      <motion.aside
+                        key="drawer-archive"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label="Ramas y líneas temporales"
+                        initial={{ x: '100%' }}
+                        animate={{ x: 0 }}
+                        exit={{ x: '100%' }}
+                        transition={{ duration: 0.2, ease: 'easeOut' }}
+                        className="absolute bottom-0 right-0 top-0 flex h-full w-[min(560px,94vw)] flex-col border-l border-[#b6a78d]/25 bg-[#12100e]/98 shadow-[-20px_0_50px_rgba(0,0,0,0.85)]"
+                      >
+                        <div className="min-h-0 flex-1 overflow-hidden">
+                          <TimelineArchive mode="drawer" />
+                        </div>
+                      </motion.aside>
+                    )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </main>
 
-        <FooterBar />
+            <CommandBar />
+          </>
+        )}
       </div>
+
+      {showWorkspace && <GuidedTutorial />}
 
       <CharacterDossierModal />
 

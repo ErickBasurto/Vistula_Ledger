@@ -1,113 +1,132 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import {
-  AlertTriangle,
-  Building2,
-  Coins,
-  Eye,
-  Flame,
-  Lock,
-  MapPin,
-  ScrollText,
-  Sparkles,
-  Users,
-  Wheat,
-} from 'lucide-react';
-import { useLedgerStore } from '../../store/useLedgerStore';
-import { CharacterEmblem } from '../emblems/CharacterEmblem';
+import { AlertTriangle, Compass, Flame } from 'lucide-react';
+
 import { cn } from '../../lib/cn';
-import { playPaperRustle } from '../../lib/audio';
+import { useLedgerStore } from '../../store/useLedgerStore';
 import type { AgentState, CharacterDef, DistrictDef, DistrictId } from '../../types/api';
+import { CharacterEmblem } from '../emblems/CharacterEmblem';
 
 interface Point2D {
   x: number;
   y: number;
 }
 
+const VIEWBOX_WIDTH = 1160;
+const VIEWBOX_HEIGHT = 660;
+const VIEWBOX_RATIO = VIEWBOX_WIDTH / VIEWBOX_HEIGHT;
+
 const FALLBACK_DISTRICTS: DistrictDef[] = [
   {
     id: 'stocznia',
-    name: 'Stocznia nad Wisłą',
-    subtitle: 'Astilleros y Muelles del Carbón',
-    description: 'Grúas de hierro, sirenas de vapor y depósitos vigilados entre la bruma fluvial.',
+    name: 'Stocznia',
+    subtitle: 'Astillero',
+    description:
+      'Grúas herrumbrosas sobre la ribera occidental del Vístula, talleres de remache y depósitos de carbón.',
     x: 165,
-    y: 175,
-    flavor_tag: 'Trabajo y contrabando',
+    y: 165,
+    flavor_tag: 'Trabajo pesado y gremio',
     is_chaos_landmark: false,
   },
   {
     id: 'ratusz',
-    name: 'Ratusz Miejski',
-    subtitle: 'Casa Consistorial y Prefectura',
-    description: 'Columnatas neoclásicas donde se redactan edictos, salvoconductos y delaciones.',
-    x: 405,
-    y: 140,
-    flavor_tag: 'Orden y vigilancia',
+    name: 'Ratusz',
+    subtitle: 'Tribunal y Archivo',
+    description:
+      'Columnatas neoclásicas donde se redactan edictos, salvoconductos y legajos reservados.',
+    x: 445,
+    y: 130,
+    flavor_tag: 'Ley, cartillas y expediente',
     is_chaos_landmark: false,
   },
   {
     id: 'rynek',
-    name: 'Stary Rynek',
-    subtitle: 'Plaza del Mercado Viejo',
-    description: 'Puestos de pan, cambistas y rumores que cotizan más rápido que el zloty.',
-    x: 635,
-    y: 190,
-    flavor_tag: 'Comercio y especulación',
+    name: 'Rynek',
+    subtitle: 'Mercado y Muelle',
+    description:
+      'Plaza adoquinada junto a los embarcaderos donde barcazas nocturnas descargan harina y rumores.',
+    x: 730,
+    y: 165,
+    flavor_tag: 'Trueque, pan y estraperlo',
     is_chaos_landmark: false,
   },
   {
     id: 'kosciol',
-    name: 'Kościół św. Anny',
-    subtitle: 'Parroquia y Campanario',
-    description: 'Santuario gótico de piedra oscura donde se reparte caridad y se confiesan culpas.',
-    x: 840,
-    y: 155,
-    flavor_tag: 'Refugio y fervor',
-    is_chaos_landmark: false,
+    name: 'Kościół',
+    subtitle: 'Parroquia',
+    description:
+      'Templo gótico de bóvedas oscuras donde se reparten vigilias, caridad y confesiones.',
+    x: 985,
+    y: 145,
+    flavor_tag: 'Fe radical y expiación',
+    is_chaos_landmark: true,
   },
   {
     id: 'kamienice',
-    name: 'Kamienice Północne',
-    subtitle: 'Patios y Vecindarios Obreros',
-    description: 'Pasajes estrechos, carboneras húmedas y solidaridad vigilada tras cada visillo.',
-    x: 245,
-    y: 455,
-    flavor_tag: 'Vecindad y escasez',
+    name: 'Kamienice',
+    subtitle: 'Vecindario y Clínica',
+    description:
+      'Patios interiores de ladrillo oscuro, escaleras que todo lo oyen y un dispensario precario.',
+    x: 235,
+    y: 480,
+    flavor_tag: 'Cuidado, chisme y deuda vecinal',
     is_chaos_landmark: false,
   },
   {
     id: 'poddasze',
-    name: 'Poddasze Literackie',
-    subtitle: 'Buhardillas e Imprentas',
-    description: 'Áticos iluminados por quinqués donde circulan panfletos clandestinos y versos.',
-    x: 525,
-    y: 475,
-    flavor_tag: 'Agitación e ideas',
-    is_chaos_landmark: false,
+    name: 'Poddasze',
+    subtitle: 'Ático y Prensa Clandestina',
+    description:
+      'Buhardillas heladas iluminadas por quinqués donde circulan manuscritos y panfletos.',
+    x: 580,
+    y: 505,
+    flavor_tag: 'Subsuelo, tinta y dinamita verbal',
+    is_chaos_landmark: true,
   },
   {
     id: 'cisne_negro',
     name: 'El Cisne Negro',
-    subtitle: 'Cabaret Subterráneo y Garito',
-    description: 'Salón de terciopelo gastado, ginebra turbia y apuestas sobre el colapso urbano.',
-    x: 795,
-    y: 440,
-    flavor_tag: 'Caos y azar',
+    subtitle: 'Cabaret',
+    description:
+      'Sótano abovedado de terciopelo gastado, coñac turbio y apuestas sobre el colapso urbano.',
+    x: 945,
+    y: 465,
+    flavor_tag: 'Lujuria, juego y olvido',
     is_chaos_landmark: true,
   },
 ];
 
+// Proyección táctica limpia sobre lienzo 1160x660 (4 distritos al norte del Vístula, 3 al sur)
+const CANONICAL_TACTICAL_POSITIONS: Record<DistrictId, Point2D> = {
+  stocznia: { x: 165, y: 165 },
+  ratusz: { x: 445, y: 130 },
+  rynek: { x: 730, y: 165 },
+  kosciol: { x: 985, y: 145 },
+  kamienice: { x: 235, y: 480 },
+  poddasze: { x: 580, y: 505 },
+  cisne_negro: { x: 945, y: 465 },
+};
+
+const BRIDGES = [
+  { x: 295, y: 317, rot: 4, name: 'Most Żelazny' },
+  { x: 580, y: 310, rot: -7, name: 'Most Kierbedzia' },
+  { x: 865, y: 316, rot: 5, name: 'Most Poniatowskiego' },
+] as const;
+
 const GASLIGHT_LAMPS: Point2D[] = [
-  { x: 268, y: 295 },
-  { x: 492, y: 312 },
-  { x: 726, y: 300 },
+  { x: 295, y: 266 },
+  { x: 295, y: 368 },
+  { x: 580, y: 258 },
+  { x: 580, y: 362 },
+  { x: 865, y: 265 },
+  { x: 865, y: 368 },
   { x: 165, y: 215 },
-  { x: 405, y: 185 },
-  { x: 635, y: 230 },
-  { x: 840, y: 195 },
-  { x: 245, y: 415 },
-  { x: 525, y: 430 },
-  { x: 795, y: 398 },
+  { x: 445, y: 182 },
+  { x: 730, y: 214 },
+  { x: 985, y: 196 },
+  { x: 235, y: 426 },
+  { x: 580, y: 452 },
+  { x: 945, y: 414 },
 ];
 
 function clamp(val: number, min: number, max: number): number {
@@ -115,31 +134,112 @@ function clamp(val: number, min: number, max: number): number {
 }
 
 function resolveDistrictPositions(districts: DistrictDef[]): Record<DistrictId, Point2D> {
-  const source = districts.length > 0 ? districts : FALLBACK_DISTRICTS;
-  const maxX = Math.max(...source.map((d) => d.x), 1);
-  const maxY = Math.max(...source.map((d) => d.y), 1);
+  const result: Record<DistrictId, Point2D> = {
+    ...CANONICAL_TACTICAL_POSITIONS,
+  };
 
-  const scaleMode: 'unit' | 'percent' | 'svg' =
-    maxX <= 1.5 && maxY <= 1.5 ? 'unit' : maxX <= 105 && maxY <= 105 ? 'percent' : 'svg';
+  for (const d of districts) {
+    if (d.id in CANONICAL_TACTICAL_POSITIONS) {
+      result[d.id] = CANONICAL_TACTICAL_POSITIONS[d.id];
+      continue;
+    }
 
-  const result = {} as Record<DistrictId, Point2D>;
-  for (const fallback of FALLBACK_DISTRICTS) {
-    result[fallback.id] = { x: fallback.x, y: fallback.y };
-  }
-
-  for (const d of source) {
-    const rawX =
-      scaleMode === 'unit' ? d.x * 1000 : scaleMode === 'percent' ? d.x * 10 : d.x;
-    const rawY =
-      scaleMode === 'unit' ? d.y * 620 : scaleMode === 'percent' ? d.y * 6.2 : d.y;
-
-    result[d.id] = {
-      x: clamp(rawX, 95, 905),
-      y: clamp(rawY, 85, 535),
-    };
+    const projectedX = clamp((d.x / 1000) * VIEWBOX_WIDTH, 125, 1035);
+    const rawY = clamp((d.y / 620) * VIEWBOX_HEIGHT, 105, 545);
+    const safeY = rawY >= 255 && rawY <= 390 ? (rawY < 322 ? 235 : 415) : rawY;
+    result[d.id] = { x: projectedX, y: safeY };
   }
 
   return result;
+}
+
+function getCollisionFreeOffsets(count: number): Point2D[] {
+  switch (count) {
+    case 0:
+      return [];
+    case 1:
+      return [{ x: 94, y: -14 }];
+    case 2:
+      return [
+        { x: -96, y: -14 },
+        { x: 96, y: -14 },
+      ];
+    case 3:
+      return [
+        { x: 0, y: -76 },
+        { x: -98, y: -14 },
+        { x: 98, y: -14 },
+      ];
+    case 4:
+      return [
+        { x: -74, y: -68 },
+        { x: 74, y: -68 },
+        { x: -102, y: -8 },
+        { x: 102, y: -8 },
+      ];
+    case 5:
+      return [
+        { x: 0, y: -78 },
+        { x: -82, y: -58 },
+        { x: 82, y: -58 },
+        { x: -106, y: 12 },
+        { x: 106, y: 12 },
+      ];
+    case 6:
+      return [
+        { x: -76, y: -68 },
+        { x: 76, y: -68 },
+        { x: -106, y: -10 },
+        { x: 106, y: -10 },
+        { x: -104, y: 46 },
+        { x: 104, y: 46 },
+      ];
+    case 7:
+      return [
+        { x: 0, y: -78 },
+        { x: -78, y: -64 },
+        { x: 78, y: -64 },
+        { x: -106, y: -8 },
+        { x: 106, y: -8 },
+        { x: -104, y: 48 },
+        { x: 104, y: 48 },
+      ];
+    case 8:
+      return [
+        { x: 0, y: -78 },
+        { x: -78, y: -64 },
+        { x: 78, y: -64 },
+        { x: -106, y: -8 },
+        { x: 106, y: -8 },
+        { x: -104, y: 48 },
+        { x: 104, y: 48 },
+        { x: 0, y: 86 },
+      ];
+    default: {
+      const base: Point2D[] = [
+        { x: 0, y: -78 },
+        { x: -78, y: -64 },
+        { x: 78, y: -64 },
+        { x: -106, y: -8 },
+        { x: 106, y: -8 },
+        { x: -104, y: 48 },
+        { x: 104, y: 48 },
+        { x: -72, y: 84 },
+        { x: 72, y: 84 },
+      ];
+      const extraCount = count - base.length;
+      for (let i = 0; i < extraCount; i += 1) {
+        const angle = -Math.PI + ((i + 0.5) / Math.max(extraCount, 1)) * Math.PI * 2;
+        const rx = 148;
+        const ry = 104;
+        base.push({
+          x: Math.cos(angle) * rx,
+          y: Math.sin(angle) * ry,
+        });
+      }
+      return base;
+    }
+  }
 }
 
 function DistrictSilhouette({
@@ -152,7 +252,13 @@ function DistrictSilhouette({
   isChaos: boolean;
 }) {
   const fill = isChaos ? '#1e1418' : '#151b24';
-  const stroke = selected ? (isChaos ? '#d4554f' : '#e7b463') : isChaos ? '#7e3937' : '#58677b';
+  const stroke = selected
+    ? isChaos
+      ? '#e26a63'
+      : '#e7b463'
+    : isChaos
+      ? '#8b3b39'
+      : '#5b6c82';
   const windowFill = isChaos ? '#d4554f' : '#e7b463';
 
   switch (id) {
@@ -160,106 +266,111 @@ function DistrictSilhouette({
       return (
         <g>
           <path
-            d="M-36,16 L-36,-10 L-22,-18 L-8,-10 L-8,16 Z M-4,16 L-4,-6 L24,-6 L24,16 Z"
+            d="M-38,16 L-38,-10 L-23,-19 L-8,-10 L-8,16 Z M-4,16 L-4,-7 L25,-7 L25,16 Z"
             fill={fill}
-            stroke={stroke}
-            strokeWidth={1.5}
-          />
-          <path
-            d="M8,-6 L22,-32 L38,-22 M22,-32 L22,-8"
-            fill="none"
             stroke={stroke}
             strokeWidth={1.6}
           />
-          <rect x="-26" y="-4" width="6" height="7" fill={windowFill} opacity={0.75} />
-          <rect x="-18" y="-4" width="6" height="7" fill={windowFill} opacity={0.55} />
-          <rect x="6" y="2" width="10" height="6" fill={windowFill} opacity={0.65} />
+          <path
+            d="M8,-7 L23,-34 L40,-23 M23,-34 L23,-8"
+            fill="none"
+            stroke={stroke}
+            strokeWidth={1.7}
+          />
+          <rect x="-28" y="-4" width="6" height="7" fill={windowFill} opacity={0.78} />
+          <rect x="-19" y="-4" width="6" height="7" fill={windowFill} opacity={0.55} />
+          <rect x="6" y="2" width="11" height="6" fill={windowFill} opacity={0.68} />
         </g>
       );
     case 'ratusz':
       return (
         <g>
           <path
-            d="M-34,16 L-34,-4 L-10,-4 L-10,-26 L0,-38 L10,-26 L10,-4 L34,-4 L34,16 Z"
+            d="M-35,16 L-35,-5 L-11,-5 L-11,-27 L0,-40 L11,-27 L11,-5 L35,-5 L35,16 Z"
             fill={fill}
             stroke={stroke}
-            strokeWidth={1.5}
+            strokeWidth={1.6}
           />
-          <line x1="0" y1="-38" x2="0" y2="-46" stroke={stroke} strokeWidth={1.4} />
-          <circle cx="0" cy="-16" r="4.5" fill={windowFill} opacity={0.85} />
-          <rect x="-26" y="2" width="5" height="9" fill={windowFill} opacity={0.6} />
-          <rect x="21" y="2" width="5" height="9" fill={windowFill} opacity={0.6} />
+          <line x1="0" y1="-40" x2="0" y2="-48" stroke={stroke} strokeWidth={1.4} />
+          <circle cx="0" cy="-17" r="4.8" fill={windowFill} opacity={0.85} />
+          <rect x="-27" y="2" width="5" height="9" fill={windowFill} opacity={0.62} />
+          <rect x="22" y="2" width="5" height="9" fill={windowFill} opacity={0.62} />
         </g>
       );
     case 'rynek':
       return (
         <g>
           <path
-            d="M-38,16 L-38,-6 L-24,-18 L-10,-6 L-10,-14 L4,-24 L18,-14 L18,-4 L36,-10 L36,16 Z"
+            d="M-39,16 L-39,-6 L-24,-19 L-10,-6 L-10,-15 L4,-25 L18,-15 L18,-4 L37,-11 L37,16 Z"
             fill={fill}
             stroke={stroke}
-            strokeWidth={1.5}
+            strokeWidth={1.6}
           />
-          <rect x="-28" y="3" width="6" height="8" fill={windowFill} opacity={0.7} />
-          <rect x="-2" y="-4" width="7" height="8" fill={windowFill} opacity={0.85} />
-          <rect x="24" y="2" width="6" height="8" fill={windowFill} opacity={0.6} />
+          <rect x="-29" y="3" width="6" height="8" fill={windowFill} opacity={0.72} />
+          <rect x="-2" y="-5" width="7" height="8" fill={windowFill} opacity={0.88} />
+          <rect x="24" y="2" width="6" height="8" fill={windowFill} opacity={0.64} />
         </g>
       );
     case 'kosciol':
       return (
         <g>
           <path
-            d="M-28,16 L-28,-8 L-18,-38 L-8,-8 L8,-8 L18,-34 L28,-8 L28,16 Z"
+            d="M-29,16 L-29,-9 L-18,-40 L-8,-9 L8,-9 L18,-35 L29,-9 L29,16 Z"
             fill={fill}
             stroke={stroke}
-            strokeWidth={1.5}
+            strokeWidth={1.6}
           />
-          <line x1="-18" y1="-38" x2="-18" y2="-45" stroke={stroke} strokeWidth={1.3} />
-          <line x1="-22" y1="-42" x2="-14" y2="-42" stroke={stroke} strokeWidth={1.3} />
-          <circle cx="0" cy="1" r="5" fill={windowFill} opacity={0.8} />
+          <line x1="-18" y1="-40" x2="-18" y2="-47" stroke={stroke} strokeWidth={1.4} />
+          <line x1="-22" y1="-43" x2="-14" y2="-43" stroke={stroke} strokeWidth={1.4} />
+          <circle cx="0" cy="1" r="5" fill={windowFill} opacity={0.82} />
         </g>
       );
     case 'kamienice':
       return (
         <g>
           <path
-            d="M-36,16 L-36,-14 L-24,-22 L-12,-14 L-12,16 Z M-12,16 L-12,-18 L0,-26 L12,-18 L12,16 Z M12,16 L12,-12 L24,-20 L36,-12 L36,16 Z"
+            d="M-37,16 L-37,-14 L-24,-22 L-12,-14 L-12,16 Z M-12,16 L-12,-18 L0,-26 L12,-18 L12,16 Z M12,16 L12,-12 L24,-20 L37,-12 L37,16 Z"
             fill={fill}
             stroke={stroke}
-            strokeWidth={1.5}
+            strokeWidth={1.6}
           />
-          <rect x="-28" y="-4" width="5" height="6" fill={windowFill} opacity={0.7} />
-          <rect x="-3" y="-8" width="6" height="7" fill={windowFill} opacity={0.8} />
-          <rect x="21" y="-2" width="5" height="6" fill={windowFill} opacity={0.5} />
+          <rect x="-29" y="-4" width="5" height="6" fill={windowFill} opacity={0.72} />
+          <rect x="-3" y="-8" width="6" height="7" fill={windowFill} opacity={0.82} />
+          <rect x="21" y="-2" width="5" height="6" fill={windowFill} opacity={0.55} />
         </g>
       );
     case 'poddasze':
       return (
         <g>
           <path
-            d="M-34,16 L-30,-6 L-16,-24 L16,-24 L30,-6 L34,16 Z"
+            d="M-35,16 L-30,-6 L-16,-25 L16,-25 L30,-6 L35,16 Z"
             fill={fill}
             stroke={stroke}
-            strokeWidth={1.5}
+            strokeWidth={1.6}
           />
-          <path d="M-12,-24 L-8,-32 L-2,-24 M6,-24 L10,-31 L16,-24" fill="none" stroke={stroke} strokeWidth={1.3} />
+          <path
+            d="M-12,-25 L-8,-33 L-2,-25 M6,-25 L10,-32 L16,-25"
+            fill="none"
+            stroke={stroke}
+            strokeWidth={1.3}
+          />
           <rect x="-14" y="-12" width="10" height="8" fill={windowFill} opacity={0.85} />
-          <rect x="6" y="-10" width="9" height="7" fill={windowFill} opacity={0.65} />
+          <rect x="6" y="-10" width="9" height="7" fill={windowFill} opacity={0.68} />
         </g>
       );
     case 'cisne_negro':
       return (
         <g>
           <path
-            d="M-34,16 L-34,-8 L-14,-20 L10,-16 L32,-24 L32,16 Z"
+            d="M-35,16 L-35,-8 L-14,-21 L10,-16 L33,-24 L33,16 Z"
             fill={fill}
             stroke={stroke}
             strokeWidth={1.6}
           />
           <path d="M-24,-6 Q0,4 24,-6" fill="none" stroke="#d4554f" strokeWidth={2} />
-          <circle cx="0" cy="-25" r="6" fill="none" stroke="#d4554f" strokeWidth={1.4} />
-          <rect x="-18" y="3" width="8" height="8" fill={windowFill} opacity={0.85} />
-          <rect x="10" y="3" width="8" height="8" fill={windowFill} opacity={0.85} />
+          <circle cx="0" cy="-26" r="6" fill="none" stroke="#d4554f" strokeWidth={1.4} />
+          <rect x="-18" y="3" width="8" height="8" fill={windowFill} opacity={0.86} />
+          <rect x="10" y="3" width="8" height="8" fill={windowFill} opacity={0.86} />
         </g>
       );
   }
@@ -270,23 +381,53 @@ export function DistrictMap() {
   const characters = useLedgerStore((s) => s.characters);
   const activeTimeline = useLedgerStore((s) => s.activeTimeline);
   const thinkingAgents = useLedgerStore((s) => s.thinkingAgents);
-  const inspectedDistrictId = useLedgerStore((s) => s.inspectedDistrictId);
-  const setInspectedCharacter = useLedgerStore((s) => s.setInspectedCharacter);
-  const setInspectedDistrict = useLedgerStore((s) => s.setInspectedDistrict);
+  const selectedDistrictId = useLedgerStore((s) => s.selectedDistrictId);
+  const selectedCharacterId = useLedgerStore((s) => s.selectedCharacterId);
+  const setSelectedDistrict = useLedgerStore((s) => s.setSelectedDistrict);
+  const setSelectedCharacter = useLedgerStore((s) => s.setSelectedCharacter);
 
-  const [localDistrictId, setLocalDistrictId] = useState<DistrictId>('rynek');
-  const [selectedCharId, setSelectedCharId] = useState<string | null>(null);
+  const stageWrapperRef = useRef<HTMLDivElement | null>(null);
+  const [stageBox, setStageBox] = useState<{ width: number; height: number } | null>(null);
 
-  const selectedDistrictId = inspectedDistrictId ?? localDistrictId;
+  useEffect(() => {
+    const node = stageWrapperRef.current;
+    if (!node) return;
+
+    const updateSize = () => {
+      const rect = node.getBoundingClientRect();
+      const availW = Math.floor(rect.width);
+      const availH = Math.floor(rect.height);
+      if (availW <= 40 || availH <= 40) {
+        setStageBox(null);
+        return;
+      }
+
+      if (availW / availH > VIEWBOX_RATIO) {
+        const height = availH;
+        const width = Math.floor(height * VIEWBOX_RATIO);
+        setStageBox({ width, height });
+      } else {
+        const width = availW;
+        const height = Math.floor(width / VIEWBOX_RATIO);
+        setStageBox({ width, height });
+      }
+    };
+
+    updateSize();
+
+    const observer = new ResizeObserver(updateSize);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
   const effectiveDistricts = useMemo(
     () => (districts.length > 0 ? districts : FALLBACK_DISTRICTS),
-    [districts]
+    [districts],
   );
 
   const districtPositions = useMemo(
     () => resolveDistrictPositions(effectiveDistricts),
-    [effectiveDistricts]
+    [effectiveDistricts],
   );
 
   const latestTurn = useMemo(() => {
@@ -351,22 +492,17 @@ export function DistrictMap() {
     (Object.keys(agentsByDistrict) as DistrictId[]).forEach((districtId) => {
       const occupants = agentsByDistrict[districtId];
       const center = districtPositions[districtId];
-      const count = occupants.length;
-      occupants.forEach((entry, index) => {
-        const ring = index >= 6 ? 1 : 0;
-        const ringCount = ring === 0 ? Math.min(count, 6) : count - 6;
-        const ringIndex = ring === 0 ? index : index - 6;
-        const angle = (ringIndex / Math.max(ringCount, 1)) * Math.PI * 2 - Math.PI / 2;
-        const rx = ring === 0 ? (count === 1 ? 54 : 62) : 92;
-        const ry = ring === 0 ? (count === 1 ? 34 : 46) : 64;
+      const offsets = getCollisionFreeOffsets(occupants.length);
 
+      occupants.forEach((entry, index) => {
+        const offset = offsets[index] ?? { x: 0, y: -76 };
         list.push({
           char: entry.char,
           state: entry.state,
           districtId,
           districtCenter: center,
-          x: clamp(center.x + Math.cos(angle) * rx, 34, 966),
-          y: clamp(center.y + Math.sin(angle) * ry, 34, 586),
+          x: clamp(center.x + offset.x, 58, 1102),
+          y: clamp(center.y + offset.y, 48, 605),
         });
       });
     });
@@ -374,598 +510,453 @@ export function DistrictMap() {
     return list;
   }, [agentsByDistrict, districtPositions]);
 
-  const selectedDistrict = useMemo(
-    () => effectiveDistricts.find((d) => d.id === selectedDistrictId) ?? effectiveDistricts[0],
-    [effectiveDistricts, selectedDistrictId]
-  );
-
-  const selectedPlacement = useMemo(
-    () => tokenPlacements.find((t) => t.char.id === selectedCharId) ?? null,
-    [tokenPlacements, selectedCharId]
-  );
-
-  const districtOccupants = agentsByDistrict[selectedDistrict.id] ?? [];
-
-  const handleSelectDistrict = (id: DistrictId) => {
-    playPaperRustle();
-    setLocalDistrictId(id);
-    setSelectedCharId(null);
-    setInspectedDistrict(id);
-  };
-
-  const handleSelectCharacter = (charId: string, districtId: DistrictId) => {
-    playPaperRustle();
-    setLocalDistrictId(districtId);
-    setSelectedCharId(charId);
-    setInspectedDistrict(districtId);
-  };
-
   return (
-    <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1fr)_340px]">
-      {/* Nocturnal SVG Map Canvas */}
-      <div className="relative overflow-hidden rounded-xl border border-amber-500/20 bg-[#0b0e13] shadow-[0_24px_60px_rgba(0,0,0,0.65)]">
-        <div className="flex items-center justify-between border-b border-slate-800/80 bg-[#0e131b]/90 px-4 py-2.5 text-xs">
-          <div className="flex items-center gap-2 font-mono uppercase tracking-widest text-amber-200/90">
-            <MapPin className="h-3.5 w-3.5 text-amber-400" />
-            <span>Plano Nocturno de la Ribera del Vístula</span>
-          </div>
-          <div className="flex items-center gap-3 font-mono text-[11px] text-slate-400">
-            {latestTurn ? (
-              <>
-                <span>Turno {latestTurn.turn_number}</span>
-                <span className="text-amber-300">
-                  Pan {latestTurn.world_state.bread_price} zł
-                </span>
-                <span className="text-rose-300">
-                  Tensión {Math.round(latestTurn.world_state.city_tension)}%
-                </span>
-              </>
-            ) : (
-              <span>Vista cartográfica</span>
-            )}
-          </div>
-        </div>
-
-        <div className="relative aspect-[1000/620] w-full select-none bg-[#090d12]">
-          <svg
-            viewBox="0 0 1000 620"
-            className="h-full w-full"
-            role="img"
-            aria-label="Mapa nocturno de los siete distritos del Vístula"
+    <div
+      data-tour="district-map"
+      className="flex h-full w-full flex-col overflow-hidden bg-[#090d12]"
+    >
+      {/* Área del mapa centrada manteniendo proporción exacta 1160x660 */}
+      <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-2 sm:p-3">
+        <div
+          ref={stageWrapperRef}
+          className="relative flex h-full w-full items-center justify-center"
+        >
+          <div
+            style={
+              stageBox
+                ? { width: `${stageBox.width}px`, height: `${stageBox.height}px` }
+                : undefined
+            }
+            className="relative aspect-[1160/660] h-auto w-full max-h-full max-w-full select-none overflow-hidden rounded-lg border border-[#b6a78d]/20 bg-[#090d12] shadow-[0_24px_60px_rgba(0,0,0,0.65)]"
           >
-            <defs>
-              {/* Antique engraving turbulence texture */}
-              <filter id="vistula-engraving" x="0%" y="0%" width="100%" height="100%">
-                <feTurbulence
-                  type="fractalNoise"
-                  baseFrequency="0.65"
-                  numOctaves="3"
-                  seed="17"
-                  result="noise"
-                />
-                <feColorMatrix
-                  type="matrix"
-                  values="0 0 0 0 0.72  0 0 0 0 0.65  0 0 0 0 0.52  0 0 0 0.055 0"
-                  in="noise"
-                  result="tintedNoise"
-                />
-                <feComposite in="tintedNoise" in2="SourceGraphic" operator="over" />
-              </filter>
+            <svg
+              viewBox="0 0 1160 660"
+              preserveAspectRatio="xMidYMid meet"
+              className="block h-full w-full"
+              role="img"
+              aria-label="Mapa nocturno táctico de los siete distritos del Vístula"
+            >
+              <defs>
+                {/* Textura de grabado antiguo con <feTurbulence> */}
+                <filter id="vistula-engraving" x="0%" y="0%" width="100%" height="100%">
+                  <feTurbulence
+                    type="fractalNoise"
+                    baseFrequency="0.65"
+                    numOctaves="3"
+                    seed="17"
+                    result="noise"
+                  />
+                  <feColorMatrix
+                    type="matrix"
+                    values="0 0 0 0 0.72  0 0 0 0 0.65  0 0 0 0 0.52  0 0 0 0.055 0"
+                    in="noise"
+                    result="tintedNoise"
+                  />
+                  <feComposite in="tintedNoise" in2="SourceGraphic" operator="over" />
+                </filter>
 
-              <radialGradient id="amber-gaslight" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stopColor="#ffcf75" stopOpacity="0.6" />
-                <stop offset="35%" stopColor="#d99b43" stopOpacity="0.22" />
-                <stop offset="100%" stopColor="#d99b43" stopOpacity="0" />
-              </radialGradient>
+                <radialGradient id="amber-gaslight" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stopColor="#ffcf75" stopOpacity="0.62" />
+                  <stop offset="38%" stopColor="#d99b43" stopOpacity="0.2" />
+                  <stop offset="100%" stopColor="#d99b43" stopOpacity="0" />
+                </radialGradient>
 
-              <linearGradient id="vistula-water" x1="0%" y1="0%" x2="100%" y2="0%">
-                <stop offset="0%" stopColor="#0f1b28" />
-                <stop offset="50%" stopColor="#16283b" />
-                <stop offset="100%" stopColor="#0e1a27" />
-              </linearGradient>
+                <linearGradient id="vistula-water" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stopColor="#0d1a27" />
+                  <stop offset="50%" stopColor="#162a3e" />
+                  <stop offset="100%" stopColor="#0c1824" />
+                </linearGradient>
 
-              <radialGradient id="map-vignette" cx="50%" cy="50%" r="70%">
-                <stop offset="55%" stopColor="#000000" stopOpacity="0" />
-                <stop offset="100%" stopColor="#030508" stopOpacity="0.72" />
-              </radialGradient>
-            </defs>
+                <radialGradient id="map-vignette" cx="50%" cy="50%" r="72%">
+                  <stop offset="55%" stopColor="#000000" stopOpacity="0" />
+                  <stop offset="100%" stopColor="#030508" stopOpacity="0.72" />
+                </radialGradient>
+              </defs>
 
-            {/* Parchment-slate drafting grid */}
-            <rect width="1000" height="620" fill="#0b1017" />
-            <g opacity="0.14" stroke="#5b6d82" strokeWidth="0.6">
-              {[120, 240, 360, 480].map((y) => (
-                <line key={`h-${y}`} x1="0" y1={y} x2="1000" y2={y} strokeDasharray="3 7" />
-              ))}
-              {[160, 320, 480, 640, 800].map((x) => (
-                <line key={`v-${x}`} x1={x} y1="0" x2={x} y2="620" strokeDasharray="3 7" />
-              ))}
-            </g>
+              {/* Fondo y retícula cartográfica nocturna */}
+              <rect width="1160" height="660" fill="#0b1017" />
+              <g opacity="0.13" stroke="#5b6d82" strokeWidth="0.65">
+                {[110, 220, 330, 440, 550].map((y) => (
+                  <line key={`h-${y}`} x1="0" y1={y} x2="1160" y2={y} strokeDasharray="3 8" />
+                ))}
+                {[145, 290, 435, 580, 725, 870, 1015].map((x) => (
+                  <line key={`v-${x}`} x1={x} y1="0" x2={x} y2="660" strokeDasharray="3 8" />
+                ))}
+              </g>
 
-            {/* Subtle engraving street arteries */}
-            <g stroke="#1c2533" strokeWidth="1.3" fill="none" opacity="0.8">
-              <path d="M90,125 Q290,110 490,165 T910,130" />
-              <path d="M110,490 Q360,420 550,485 T900,455" />
-              <path d="M268,90 L268,530" />
-              <path d="M492,80 L492,550" />
-              <path d="M726,95 L726,520" />
-            </g>
+              {/* Arterias urbanas norte/sur y ejes hacia los 3 puentes */}
+              <g stroke="#222e3f" strokeWidth="2.1" fill="none" opacity="0.9">
+                <path d="M95,180 Q305,130 445,142 T730,168 T1055,152" />
+                <path d="M125,495 Q385,448 580,505 T945,465 T1085,482" />
+                <path d="M165,165 Q240,225 295,270 L295,365 Q265,425 235,480" />
+                <path d="M445,130 Q530,205 580,262 L580,358 Q580,432 580,505" />
+                <path d="M730,165 Q815,220 865,268 L865,364 Q905,418 945,465" />
+                <path d="M985,145 Q935,215 865,268" />
+              </g>
+              <g stroke="#394a62" strokeWidth="0.9" strokeDasharray="4 6" fill="none" opacity="0.55">
+                <path d="M95,180 Q305,130 445,142 T730,168 T1055,152" />
+                <path d="M125,495 Q385,448 580,505 T945,465 T1085,482" />
+              </g>
 
-            {/* Meandering Vistula River */}
-            <g>
-              <path
-                d="M-20,330 C140,260 280,360 460,305 C640,250 790,348 1020,275"
-                fill="none"
-                stroke="#1d3247"
-                strokeWidth="76"
-                strokeLinecap="round"
-                opacity="0.45"
-              />
-              <path
-                d="M-20,330 C140,260 280,360 460,305 C640,250 790,348 1020,275"
-                fill="none"
-                stroke="url(#vistula-water)"
-                strokeWidth="62"
-                strokeLinecap="round"
-              />
-              <path
-                d="M-10,322 C150,254 285,352 465,297 C645,244 795,340 1015,268"
-                fill="none"
-                stroke="#466b8d"
-                strokeWidth="1.2"
-                strokeDasharray="16 12"
-                opacity="0.45"
-              />
-              <path
-                d="M-10,339 C135,270 275,368 458,314 C638,260 785,356 1015,284"
-                fill="none"
-                stroke="#2c4a66"
-                strokeWidth="1"
-                strokeDasharray="10 14"
-                opacity="0.55"
-              />
-              <text
-                x="500"
-                y="309"
-                textAnchor="middle"
-                fill="#5f82a3"
-                opacity="0.55"
-                fontSize="11"
-                letterSpacing="7"
-                fontFamily="serif"
-                fontStyle="italic"
-              >
-                RÍO VÍSTULA
-              </text>
-            </g>
-
-            {/* Three Iron Truss Bridges */}
-            {[
-              { x: 268, y: 312, rot: 7, name: 'Most Żelazny' },
-              { x: 492, y: 299, rot: -10, name: 'Most Kierbedzia' },
-              { x: 726, y: 300, rot: 6, name: 'Most Poniatowskiego' },
-            ].map((bridge) => (
-              <g
-                key={bridge.name}
-                transform={`translate(${bridge.x}, ${bridge.y}) rotate(${bridge.rot})`}
-              >
-                <rect x="-15" y="-42" width="30" height="84" fill="#18202c" stroke="#536378" strokeWidth="1.6" />
+              {/* Silueta nocturna del río Vístula y reflejos de agua */}
+              <g>
                 <path
-                  d="M-15,-42 L15,-22 L-15,0 L15,22 L-15,42 M15,-42 L-15,-22 L15,0 L-15,22 L15,42"
+                  d="M-30,338 C165,284 335,356 550,314 C765,272 955,354 1190,296"
                   fill="none"
-                  stroke="#6f829a"
-                  strokeWidth="1"
-                  opacity="0.7"
+                  stroke="#1c3247"
+                  strokeWidth="84"
+                  strokeLinecap="round"
+                  opacity="0.45"
                 />
-              </g>
-            ))}
-
-            {/* Ambient Amber Gaslights */}
-            {GASLIGHT_LAMPS.map((lamp, idx) => (
-              <g key={`lamp-${idx}`} pointerEvents="none">
-                <circle cx={lamp.x} cy={lamp.y} r="42" fill="url(#amber-gaslight)" />
-                <circle cx={lamp.x} cy={lamp.y} r="2.2" fill="#ffe29a" opacity="0.9" />
-              </g>
-            ))}
-
-            {/* Tether lines from district center to resident tokens */}
-            <g pointerEvents="none">
-              {tokenPlacements.map((t) => (
-                <line
-                  key={`tether-${t.char.id}`}
-                  x1={t.districtCenter.x}
-                  y1={t.districtCenter.y}
-                  x2={t.x}
-                  y2={t.y}
-                  stroke={t.char.accent_color || '#d99b43'}
-                  strokeWidth="1"
-                  strokeDasharray="2 3"
-                  opacity={selectedCharId === t.char.id ? 0.8 : 0.28}
+                <path
+                  d="M-30,338 C165,284 335,356 550,314 C765,272 955,354 1190,296"
+                  fill="none"
+                  stroke="url(#vistula-water)"
+                  strokeWidth="64"
+                  strokeLinecap="round"
                 />
-              ))}
-            </g>
-
-            {/* Seven Architectural Districts */}
-            {effectiveDistricts.map((district) => {
-              const pos = districtPositions[district.id];
-              const isSelected = selectedDistrictId === district.id;
-              const occupantsCount = agentsByDistrict[district.id]?.length ?? 0;
-
-              return (
-                <g
-                  key={district.id}
-                  transform={`translate(${pos.x}, ${pos.y})`}
-                  onClick={() => handleSelectDistrict(district.id)}
-                  className="cursor-pointer"
+                <path
+                  d="M-20,327 C170,275 340,346 555,304 C770,263 960,344 1185,287"
+                  fill="none"
+                  stroke="#4e789c"
+                  strokeWidth="1.2"
+                  strokeDasharray="18 14"
+                  opacity="0.45"
+                />
+                <path
+                  d="M-20,349 C160,295 330,366 545,325 C760,283 950,364 1185,307"
+                  fill="none"
+                  stroke="#2b4b68"
+                  strokeWidth="1.1"
+                  strokeDasharray="12 16"
+                  opacity="0.6"
+                />
+                <path
+                  d="M355,327 Q435,328 505,317 M650,304 Q725,296 795,306 M935,319 Q1015,324 1095,312"
+                  fill="none"
+                  stroke="#8bb7d9"
+                  strokeWidth="0.9"
+                  strokeDasharray="5 9"
+                  opacity="0.35"
+                />
+                <text
+                  x="438"
+                  y="329"
+                  textAnchor="middle"
+                  fill="#6e93b5"
+                  opacity="0.62"
+                  fontSize="11.5"
+                  letterSpacing="8"
+                  fontFamily="serif"
+                  fontStyle="italic"
                 >
-                  <circle
-                    r={isSelected ? 48 : 40}
-                    fill={district.is_chaos_landmark ? 'rgba(180,59,55,0.08)' : 'rgba(217,155,67,0.05)'}
-                    stroke={
-                      isSelected
-                        ? district.is_chaos_landmark
-                          ? '#d4554f'
-                          : '#e7b463'
-                        : 'rgba(148,163,184,0.22)'
-                    }
-                    strokeWidth={isSelected ? 1.8 : 1}
-                    strokeDasharray={isSelected ? undefined : '4 4'}
-                  />
+                  RÍO VÍSTULA
+                </text>
+              </g>
 
-                  <DistrictSilhouette
-                    id={district.id}
-                    selected={isSelected}
-                    isChaos={district.is_chaos_landmark}
+              {/* Tres puentes de hierro remachado */}
+              {BRIDGES.map((bridge) => (
+                <g
+                  key={bridge.name}
+                  transform={`translate(${bridge.x}, ${bridge.y}) rotate(${bridge.rot})`}
+                >
+                  <rect
+                    x="-17"
+                    y="-45"
+                    width="34"
+                    height="90"
+                    rx="2"
+                    fill="#18202c"
+                    stroke="#61738a"
+                    strokeWidth="1.7"
                   />
+                  <path
+                    d="M-17,-45 L17,-23 L-17,0 L17,23 L-17,45 M17,-45 L-17,-23 L17,0 L-17,23 L17,45"
+                    fill="none"
+                    stroke="#7b90ab"
+                    strokeWidth="1.05"
+                    opacity="0.78"
+                  />
+                  <line x1="-17" y1="-45" x2="-17" y2="45" stroke="#c99348" strokeWidth="0.8" opacity="0.45" />
+                  <line x1="17" y1="-45" x2="17" y2="45" stroke="#c99348" strokeWidth="0.8" opacity="0.45" />
+                  <text
+                    x="24"
+                    y="4"
+                    fill="#8fa3ba"
+                    opacity="0.72"
+                    fontSize="8.5"
+                    fontFamily="monospace"
+                    letterSpacing="0.5"
+                  >
+                    {bridge.name}
+                  </text>
+                </g>
+              ))}
 
-                  {/* District nameplate */}
-                  <g transform="translate(0, 32)">
-                    <rect
-                      x="-64"
-                      y="-9"
-                      width="128"
-                      height="20"
-                      rx="4"
-                      fill="#0b0f16"
-                      fillOpacity="0.9"
-                      stroke={isSelected ? '#e7b463' : '#2a3444'}
-                      strokeWidth="1"
+              {/* Faroles de gas ámbar */}
+              {GASLIGHT_LAMPS.map((lamp, idx) => (
+                <g key={`lamp-${idx}`} pointerEvents="none">
+                  <circle cx={lamp.x} cy={lamp.y} r="44" fill="url(#amber-gaslight)" />
+                  <circle cx={lamp.x} cy={lamp.y} r="2.3" fill="#ffe29a" opacity="0.92" />
+                </g>
+              ))}
+
+              {/* Líneas guía entre centro de distrito y fichas */}
+              <g pointerEvents="none">
+                {tokenPlacements.map((t) => (
+                  <line
+                    key={`tether-${t.char.id}`}
+                    x1={t.districtCenter.x}
+                    y1={t.districtCenter.y}
+                    x2={t.x}
+                    y2={t.y}
+                    stroke={t.char.accent_color || '#d99b43'}
+                    strokeWidth="1"
+                    strokeDasharray="2 3"
+                    opacity={selectedCharacterId === t.char.id ? 0.85 : 0.28}
+                  />
+                ))}
+              </g>
+
+              {/* Siete distritos arquitectónicos */}
+              {effectiveDistricts.map((district) => {
+                const pos = districtPositions[district.id];
+                const isSelected = selectedDistrictId === district.id;
+                const occupantsCount = agentsByDistrict[district.id]?.length ?? 0;
+
+                return (
+                  <g
+                    key={district.id}
+                    transform={`translate(${pos.x}, ${pos.y})`}
+                    onClick={() => setSelectedDistrict(district.id, true)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedDistrict(district.id, true);
+                      }
+                    }}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Distrito ${district.name}: ${district.subtitle}`}
+                    className="cursor-pointer focus:outline-none"
+                  >
+                    <circle
+                      r={isSelected ? 52 : 42}
+                      fill={
+                        district.is_chaos_landmark
+                          ? isSelected
+                            ? 'rgba(180,59,55,0.16)'
+                            : 'rgba(180,59,55,0.08)'
+                          : isSelected
+                            ? 'rgba(217,155,67,0.13)'
+                            : 'rgba(217,155,67,0.05)'
+                      }
+                      stroke={
+                        isSelected
+                          ? district.is_chaos_landmark
+                            ? '#e26a63'
+                            : '#e7b463'
+                          : 'rgba(148,163,184,0.24)'
+                      }
+                      strokeWidth={isSelected ? 2 : 1}
+                      strokeDasharray={isSelected ? undefined : '4 4'}
                     />
-                    <text
-                      x="0"
-                      y="4"
-                      textAnchor="middle"
-                      fill={isSelected ? '#f5dca8' : '#d5cfc4'}
-                      fontSize="10.5"
-                      fontFamily="serif"
-                      fontWeight="600"
-                    >
-                      {district.name}
-                    </text>
-                  </g>
 
-                  {occupantsCount > 0 && (
-                    <g transform="translate(36, -32)">
-                      <circle r="9.5" fill="#121822" stroke="#d99b43" strokeWidth="1" />
+                    <DistrictSilhouette
+                      id={district.id}
+                      selected={isSelected}
+                      isChaos={district.is_chaos_landmark}
+                    />
+
+                    {/* Placa del nombre del distrito */}
+                    <g transform="translate(0, 34)">
+                      <rect
+                        x="-68"
+                        y="-10"
+                        width="136"
+                        height="21"
+                        rx="4"
+                        fill="#0b0f16"
+                        fillOpacity="0.93"
+                        stroke={
+                          isSelected
+                            ? district.is_chaos_landmark
+                              ? '#e26a63'
+                              : '#e7b463'
+                            : '#2b3647'
+                        }
+                        strokeWidth={isSelected ? '1.3' : '1'}
+                      />
                       <text
                         x="0"
-                        y="3.5"
+                        y="4"
                         textAnchor="middle"
-                        fill="#f3d28f"
-                        fontSize="9.5"
-                        fontFamily="monospace"
+                        fill={isSelected ? '#f6dfb1' : '#d8d0c2'}
+                        fontSize="10.5"
+                        fontFamily="serif"
+                        fontWeight="600"
                       >
-                        {occupantsCount}
+                        {district.name}
                       </text>
                     </g>
-                  )}
-                </g>
-              );
-            })}
 
-            {/* Subtle engraving texture & vignette overlay */}
-            <rect
-              width="1000"
-              height="620"
-              fill="transparent"
-              filter="url(#vistula-engraving)"
-              pointerEvents="none"
-            />
-            <rect width="1000" height="620" fill="url(#map-vignette)" pointerEvents="none" />
-          </svg>
-
-          {/* Animated Character Tokens Overlay */}
-          <div className="pointer-events-none absolute inset-0">
-            {tokenPlacements.map(({ char, state, districtId, x, y }) => {
-              const isThinking = thinkingAgents.includes(char.id);
-              const isSecretRevealed = state?.secret_revealed ?? false;
-              const isCharSelected = selectedCharId === char.id;
-
-              return (
-                <motion.button
-                  key={char.id}
-                  type="button"
-                  onClick={() => handleSelectCharacter(char.id, districtId)}
-                  initial={false}
-                  animate={{
-                    left: `${(x / 1000) * 100}%`,
-                    top: `${(y / 620) * 100}%`,
-                    scale: isCharSelected ? 1.12 : 1,
-                  }}
-                  transition={{ type: 'spring', stiffness: 170, damping: 22 }}
-                  style={{ transform: 'translate(-50%, -50%)' }}
-                  className={cn(
-                    'pointer-events-auto group absolute flex flex-col items-center gap-0.5 focus:outline-none',
-                    isCharSelected && 'z-20'
-                  )}
-                  title={`${char.name} (${char.short_name})`}
-                >
-                  <div className="relative flex items-center justify-center">
-                    {isThinking && (
-                      <motion.span
-                        animate={{ scale: [1, 1.45, 1], opacity: [0.8, 0.15, 0.8] }}
-                        transition={{ repeat: Infinity, duration: 1.4, ease: 'easeInOut' }}
-                        className="absolute inset-0 rounded-full border-2 border-amber-400"
-                      />
+                    {/* Indicador de foco de caos */}
+                    {district.is_chaos_landmark && (
+                      <g transform="translate(-40, -34)">
+                        <circle
+                          r="9"
+                          fill="#251113"
+                          stroke="#d4554f"
+                          strokeWidth="1"
+                        />
+                        <path
+                          d="M0,-4.5 C2.5,-2 3.2,0.5 2.4,2.6 C1.8,4 0.8,4.6 0,4.6 C-1.4,4.6 -2.8,3.4 -2.8,1.5 C-2.8,-0.5 -1,-2.2 0,-4.5 Z"
+                          fill="#e26a63"
+                        />
+                      </g>
                     )}
-                    <div
-                      className={cn(
-                        'rounded-full border bg-[#0d121a]/95 p-0.5 shadow-lg transition-colors',
-                        isCharSelected
-                          ? 'border-amber-300 ring-2 ring-amber-400/40'
-                          : 'border-slate-600/80 group-hover:border-amber-400/80'
+
+                    {/* Contador de ocupantes */}
+                    {occupantsCount > 0 && (
+                      <g transform="translate(40, -34)">
+                        <circle r="10" fill="#121822" stroke="#d99b43" strokeWidth="1.1" />
+                        <text
+                          x="0"
+                          y="3.5"
+                          textAnchor="middle"
+                          fill="#f3d28f"
+                          fontSize="10"
+                          fontFamily="monospace"
+                        >
+                          {occupantsCount}
+                        </text>
+                      </g>
+                    )}
+                  </g>
+                );
+              })}
+
+              {/* Filtro de grabado antiguo y viñeta nocturna */}
+              <rect
+                width="1160"
+                height="660"
+                fill="transparent"
+                filter="url(#vistula-engraving)"
+                pointerEvents="none"
+              />
+              <rect width="1160" height="660" fill="url(#map-vignette)" pointerEvents="none" />
+            </svg>
+
+            {/* Capa HTML superpuesta de fichas de personajes */}
+            <div className="pointer-events-none absolute inset-0">
+              {tokenPlacements.map(({ char, state, districtId, x, y }) => {
+                const isThinking = thinkingAgents.includes(char.id);
+                const isSecretRevealed = state?.secret_revealed ?? false;
+                const isCharSelected = selectedCharacterId === char.id;
+
+                return (
+                  <motion.button
+                    key={char.id}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedCharacter(char.id, districtId, true);
+                    }}
+                    initial={false}
+                    animate={{
+                      left: `${(x / VIEWBOX_WIDTH) * 100}%`,
+                      top: `${(y / VIEWBOX_HEIGHT) * 100}%`,
+                      x: '-50%',
+                      y: '-50%',
+                      scale: isCharSelected ? 1.12 : 1,
+                    }}
+                    transition={{ type: 'spring', stiffness: 175, damping: 22 }}
+                    className={cn(
+                      'pointer-events-auto group absolute flex flex-col items-center gap-0.5 focus:outline-none',
+                      isCharSelected ? 'z-30' : 'z-10 hover:z-20',
+                    )}
+                    title={`${char.name} (${char.short_name})`}
+                    aria-label={`Inspeccionar a ${char.name}`}
+                  >
+                    <div className="relative flex items-center justify-center">
+                      {isThinking && (
+                        <motion.span
+                          animate={{ scale: [1, 1.48, 1], opacity: [0.85, 0.15, 0.85] }}
+                          transition={{ repeat: Infinity, duration: 1.4, ease: 'easeInOut' }}
+                          className="absolute inset-0 rounded-full border-2 border-amber-400"
+                        />
                       )}
-                    >
-                      <CharacterEmblem characterId={char.id} isChaos={char.is_chaos} size={30} />
+                      <div
+                        className={cn(
+                          'rounded-full border bg-[#0d121a]/95 p-0.5 shadow-lg transition-colors',
+                          isCharSelected
+                            ? 'border-amber-300 ring-2 ring-amber-400/45'
+                            : 'border-slate-600/85 group-hover:border-amber-400/85',
+                        )}
+                      >
+                        <CharacterEmblem
+                          characterId={char.id}
+                          isChaos={char.is_chaos}
+                          size={28}
+                        />
+                      </div>
+
+                      {isSecretRevealed && (
+                        <span
+                          className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full border border-rose-300/70 bg-rose-700 text-white shadow"
+                          title="Secreto expuesto"
+                        >
+                          <AlertTriangle className="h-2.5 w-2.5" />
+                        </span>
+                      )}
                     </div>
 
-                    {isSecretRevealed && (
-                      <span
-                        className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full border border-rose-300/60 bg-rose-700 text-white shadow"
-                        title="Secreto revelado"
-                      >
-                        <AlertTriangle className="h-2.5 w-2.5" />
-                      </span>
-                    )}
-                  </div>
-
-                  <span
-                    className={cn(
-                      'rounded bg-[#0b0f16]/90 px-1.5 py-0.5 font-mono text-[9.5px] leading-none tracking-tight shadow',
-                      isCharSelected
-                        ? 'border border-amber-400/60 text-amber-200'
-                        : 'border border-slate-700/70 text-slate-200'
-                    )}
-                  >
-                    {char.short_name}
-                  </span>
-                </motion.button>
-              );
-            })}
-          </div>
-
-          {/* Compass / Legend Chip */}
-          <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap items-center gap-3 rounded-lg border border-slate-800/90 bg-[#0b0f16]/85 px-3 py-1.5 font-mono text-[10px] text-slate-300 backdrop-blur-sm">
-            <span className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse" />
-              Deliberando
-            </span>
-            <span className="flex items-center gap-1.5">
-              <AlertTriangle className="h-3 w-3 text-rose-400" />
-              Secreto expuesto
-            </span>
-            <span className="flex items-center gap-1.5">
-              <Flame className="h-3 w-3 text-rose-400" />
-              Foco de caos
-            </span>
+                    <span
+                      className={cn(
+                        'whitespace-nowrap rounded bg-[#0b0f16]/92 px-1.5 py-0.5 font-mono text-[9.5px] leading-none tracking-tight shadow',
+                        isCharSelected
+                          ? 'border border-amber-400/70 text-amber-200'
+                          : 'border border-slate-700/75 text-slate-200 group-hover:border-amber-400/45',
+                      )}
+                    >
+                      {char.short_name}
+                    </span>
+                  </motion.button>
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Inspection Side/Bottom Panel */}
-      <aside className="flex flex-col justify-between rounded-xl border border-slate-800 bg-[#10151e] p-4 shadow-xl">
-        {selectedPlacement ? (
-          <div className="flex flex-col gap-4">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <button
-                type="button"
-                onClick={() => setSelectedCharId(null)}
-                className="font-mono text-[11px] uppercase tracking-wider text-amber-300/90 hover:text-amber-200"
-              >
-                ← {selectedDistrict.name}
-              </button>
-              <span className="rounded border border-slate-700 bg-slate-900/70 px-2 py-0.5 font-mono text-[10px] text-slate-300">
-                {selectedPlacement.char.block_label}
-              </span>
-            </div>
-
-            <div className="flex items-start gap-3">
-              <CharacterEmblem
-                characterId={selectedPlacement.char.id}
-                isChaos={selectedPlacement.char.is_chaos}
-                size={46}
-              />
-              <div className="min-w-0">
-                <h3 className="font-serif text-xl font-semibold text-amber-100">
-                  {selectedPlacement.char.name}
-                </h3>
-                <p className="text-xs text-slate-400">{selectedPlacement.char.role}</p>
-                <p className="mt-1 font-mono text-[11px] text-amber-300/80">
-                  {selectedPlacement.char.ethical_doctrine}
-                </p>
-              </div>
-            </div>
-
-            {/* Resources Grid */}
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="rounded-lg border border-slate-800 bg-[#0b0f16] p-2.5">
-                <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase text-slate-400">
-                  <Coins className="h-3.5 w-3.5 text-amber-400" />
-                  Zlotys
-                </div>
-                <div className="mt-1 font-mono text-lg font-semibold text-amber-100">
-                  {selectedPlacement.state?.zlotys ?? selectedPlacement.char.initial_zlotys} zł
-                </div>
-              </div>
-
-              <div className="rounded-lg border border-slate-800 bg-[#0b0f16] p-2.5">
-                <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase text-slate-400">
-                  <Wheat className="h-3.5 w-3.5 text-emerald-400" />
-                  Raciones
-                </div>
-                <div className="mt-1 font-mono text-lg font-semibold text-emerald-100">
-                  {selectedPlacement.state?.rations ?? selectedPlacement.char.initial_rations}
-                </div>
-              </div>
-
-              <div className="rounded-lg border border-slate-800 bg-[#0b0f16] p-2.5">
-                <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase text-slate-400">
-                  <Sparkles className="h-3.5 w-3.5 text-sky-400" />
-                  Moral
-                </div>
-                <div className="mt-1 font-mono text-lg font-semibold text-sky-100">
-                  {Math.round(selectedPlacement.state?.morale ?? selectedPlacement.char.initial_morale)}%
-                </div>
-              </div>
-
-              <div className="rounded-lg border border-slate-800 bg-[#0b0f16] p-2.5">
-                <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase text-slate-400">
-                  <Eye className="h-3.5 w-3.5 text-rose-400" />
-                  Sospecha
-                </div>
-                <div className="mt-1 font-mono text-lg font-semibold text-rose-200">
-                  {Math.round(
-                    selectedPlacement.state?.suspicion ?? selectedPlacement.char.initial_suspicion
-                  )}
-                  %
-                </div>
-              </div>
-            </div>
-
-            {selectedPlacement.state?.last_action && (
-              <div className="rounded-lg border border-slate-800/80 bg-slate-900/40 px-3 py-2 text-xs text-slate-300">
-                Última acción:{' '}
-                <span className="font-mono uppercase text-amber-300">
-                  {selectedPlacement.state.last_action}
-                </span>
-              </div>
-            )}
-
-            {/* Secret Status */}
-            {selectedPlacement.state?.secret_revealed ? (
-              <div className="rounded-lg border border-rose-500/40 bg-rose-950/35 p-3">
-                <div className="flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-rose-300">
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  Secreto revelado
-                </div>
-                <p className="mt-1.5 font-serif text-sm italic leading-relaxed text-rose-100">
-                  «{selectedPlacement.state.secret}»
-                </p>
-              </div>
-            ) : (
-              <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-[#0b0f16] px-3 py-2.5 text-xs text-slate-400">
-                <Lock className="h-3.5 w-3.5 text-slate-500" />
-                <span>Secreto aún sellado bajo discreción.</span>
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setInspectedCharacter(selectedPlacement.char.id)}
-              className="mt-1 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-amber-400/50 bg-amber-500/15 px-4 py-2.5 font-mono text-xs font-medium uppercase tracking-wider text-amber-200 transition hover:bg-amber-500/25"
-            >
-              <ScrollText className="h-4 w-4" />
-              Ver expediente
-            </button>
+      {/* Leyenda externa fija fuera del lienzo SVG */}
+      <footer className="shrink-0 border-t border-[#b6a78d]/15 bg-[#0e1218] px-4 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 font-mono text-[11px] text-[#b6a78d]">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <span className="inline-flex items-center gap-1.5 text-[#e7dcc6]/90">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" />
+              Deliberando
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-[#e7dcc6]/90">
+              <AlertTriangle className="h-3.5 w-3.5 text-rose-400" />
+              Secreto expuesto
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-[#e7dcc6]/90">
+              <Flame className="h-3.5 w-3.5 text-rose-400" />
+              Foco de caos
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-[#e7dcc6]/90">
+              <span className="inline-block h-0.5 w-4 rounded bg-gradient-to-r from-[#61738a] via-[#c99348]/70 to-[#61738a]" />
+              Puentes y arterias
+            </span>
           </div>
-        ) : (
-          <div className="flex flex-col gap-4">
-            <div className="border-b border-slate-800 pb-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-amber-300">
-                  <Building2 className="h-3.5 w-3.5" />
-                  {selectedDistrict.flavor_tag}
-                </span>
-                {selectedDistrict.is_chaos_landmark && (
-                  <span className="rounded border border-rose-500/40 bg-rose-950/50 px-2 py-0.5 font-mono text-[10px] uppercase text-rose-300">
-                    Foco Caos
-                  </span>
-                )}
-              </div>
-              <h3 className="mt-1 font-serif text-2xl font-semibold text-amber-100">
-                {selectedDistrict.name}
-              </h3>
-              <p className="text-xs text-slate-400">{selectedDistrict.subtitle}</p>
-            </div>
 
-            <p className="font-serif text-[15px] leading-relaxed text-slate-300">
-              {selectedDistrict.description}
-            </p>
-
-            <div>
-              <div className="mb-2 flex items-center justify-between font-mono text-[11px] uppercase tracking-wider text-slate-400">
-                <span className="flex items-center gap-1.5">
-                  <Users className="h-3.5 w-3.5 text-amber-400" />
-                  Ocupantes ({districtOccupants.length})
-                </span>
-                <span>Pulsa para inspeccionar</span>
-              </div>
-
-              {districtOccupants.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
-                  Calles desiertas bajo el toque de queda.
-                </div>
-              ) : (
-                <div className="flex max-h-64 flex-col gap-2 overflow-y-auto pr-1">
-                  {districtOccupants.map(({ char, state }) => (
-                    <div
-                      key={char.id}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-slate-800/90 bg-[#0b0f16] p-2.5 transition hover:border-amber-500/40"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => handleSelectCharacter(char.id, selectedDistrict.id)}
-                        className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-                      >
-                        <CharacterEmblem characterId={char.id} isChaos={char.is_chaos} size={32} />
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="truncate text-sm font-medium text-slate-100">
-                              {char.name}
-                            </span>
-                            {state?.secret_revealed && (
-                              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
-                            )}
-                          </div>
-                          <div className="flex items-center gap-2 font-mono text-[10px] text-slate-400">
-                            <span>{state?.zlotys ?? char.initial_zlotys} zł</span>
-                            <span>•</span>
-                            <span>{state?.rations ?? char.initial_rations} rac.</span>
-                            <span>•</span>
-                            <span>Mor {Math.round(state?.morale ?? char.initial_morale)}%</span>
-                          </div>
-                        </div>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setInspectedCharacter(char.id)}
-                        title="Ver expediente completo"
-                        className="shrink-0 rounded border border-slate-700 px-2 py-1 font-mono text-[10px] text-amber-300 transition hover:border-amber-400 hover:bg-amber-500/10"
-                      >
-                        Expediente
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        <div className="mt-4 border-t border-slate-800/80 pt-3 font-mono text-[10px] text-slate-500">
-          Haz clic en cualquier distrito o ficha para inspeccionar lealtades, raciones y sospechas.
+          <span className="inline-flex items-center gap-1.5 text-[10.5px] text-[#b6a78d]/80">
+            <Compass className="h-3.5 w-3.5 text-[#c99348]" />
+            Haz clic en un distrito o personaje para abrir el Inspector (I)
+          </span>
         </div>
-      </aside>
+      </footer>
     </div>
   );
 }

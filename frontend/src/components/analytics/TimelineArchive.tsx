@@ -11,7 +11,7 @@ import {
   YAxis,
 } from 'recharts';
 import {
-  Archive,
+  BarChart3,
   Check,
   Download,
   FolderOpen,
@@ -22,10 +22,15 @@ import {
   TrendingUp,
   X,
 } from 'lucide-react';
-import { useLedgerStore } from '../../store/useLedgerStore';
-import { cn } from '../../lib/cn';
+
 import { playPaperRustle } from '../../lib/audio';
+import { cn } from '../../lib/cn';
+import { useLedgerStore } from '../../store/useLedgerStore';
 import type { TimelineSummary } from '../../types/api';
+
+export interface TimelineArchiveProps {
+  mode?: 'stage' | 'drawer';
+}
 
 interface ChartRow {
   turn_number: number;
@@ -48,14 +53,20 @@ interface ChartRow {
 }
 
 const TOOLTIP_STYLE = {
-  backgroundColor: '#0b0f16',
-  borderColor: '#334155',
+  backgroundColor: '#0d0c0b',
+  borderColor: 'rgba(182, 167, 141, 0.3)',
   borderRadius: '8px',
   fontSize: '12px',
-  color: '#e2e8f0',
+  color: '#e7dcc6',
 };
 
-export function TimelineArchive() {
+interface OrderedTimelineNode {
+  item: TimelineSummary;
+  depth: number;
+  parentTitle: string | null;
+}
+
+export function TimelineArchive({ mode = 'stage' }: TimelineArchiveProps) {
   const timelines = useLedgerStore((s) => s.timelines);
   const activeTimeline = useLedgerStore((s) => s.activeTimeline);
   const comparisonData = useLedgerStore((s) => s.comparisonData);
@@ -68,6 +79,8 @@ export function TimelineArchive() {
   const loadComparison = useLedgerStore((s) => s.loadComparison);
   const clearComparison = useLedgerStore((s) => s.clearComparison);
   const exportMarkdown = useLedgerStore((s) => s.exportMarkdown);
+  const closeDrawer = useLedgerStore((s) => s.closeDrawer);
+  const setActiveStageTab = useLedgerStore((s) => s.setActiveStageTab);
 
   const [draftRename, setDraftRename] = useState<{ id: string; value: string } | null>(null);
   const [renameSaved, setRenameSaved] = useState(false);
@@ -97,8 +110,7 @@ export function TimelineArchive() {
     return map;
   }, [timelines]);
 
-  // Sort timelines into hierarchy order (roots first, branches grouped cleanly)
-  const orderedTimelines = useMemo(() => {
+  const orderedTimelines = useMemo<OrderedTimelineNode[]>(() => {
     const childrenByParent = new Map<string, TimelineSummary[]>();
     const roots: TimelineSummary[] = [];
 
@@ -112,10 +124,10 @@ export function TimelineArchive() {
       }
     }
 
-    const flattened: Array<{ item: TimelineSummary; depth: number; parentTitle: string | null }> = [];
+    const flattened: OrderedTimelineNode[] = [];
     const visit = (node: TimelineSummary, depth: number) => {
       const parentTitle = node.parent_timeline_id
-        ? timelineMap.get(node.parent_timeline_id)?.title ?? null
+        ? (timelineMap.get(node.parent_timeline_id)?.title ?? null)
         : null;
       flattened.push({ item: node, depth, parentTitle });
       const children = childrenByParent.get(node.id) ?? [];
@@ -196,7 +208,7 @@ export function TimelineArchive() {
     try {
       await renameTimeline(activeTimeline.id, renameTitle.trim());
       setRenameSaved(true);
-      setTimeout(() => setRenameSaved(false), 1800);
+      window.setTimeout(() => setRenameSaved(false), 1800);
     } finally {
       setBusyAction(null);
     }
@@ -233,57 +245,237 @@ export function TimelineArchive() {
     }
   };
 
-  return (
-    <div className="flex flex-col gap-6">
-      {/* Top Archive & Branching Controls */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[380px_minmax(0,1fr)]">
-        {/* Active Chronicle Actions: Rename, Export, Fork */}
-        <section className="flex flex-col gap-4 rounded-xl border border-slate-800 bg-[#10151e] p-4 shadow-xl">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-            <div className="flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-amber-300">
-              <Archive className="h-4 w-4" />
-              <span>Archivo y Bifurcación</span>
+  const handleCompareChange = (targetId: string) => {
+    if (!activeTimeline) return;
+    if (!targetId) {
+      clearComparison();
+    } else {
+      void loadComparison(activeTimeline.id, targetId);
+    }
+  };
+
+  const renderChronicleTree = (compact: boolean) => {
+    if (orderedTimelines.length === 0) {
+      return (
+        <div className="rounded-lg border border-dashed border-[#b6a78d]/20 p-6 text-center text-xs text-[#b6a78d]">
+          Todavía no hay crónicas persistidas en el archivo.
+        </div>
+      );
+    }
+
+    return (
+      <div className="flex flex-col gap-2">
+        {orderedTimelines.map(({ item, depth, parentTitle }) => {
+          const isActive = activeTimeline?.id === item.id;
+          const isCompared = comparisonTargetId === item.id;
+
+          return (
+            <div
+              key={item.id}
+              style={{ marginLeft: `${depth * (compact ? 14 : 20)}px` }}
+              className={cn(
+                'flex flex-col gap-2.5 rounded-lg border p-3 transition sm:flex-row sm:items-center sm:justify-between',
+                isActive
+                  ? 'border-[#c99348]/65 bg-[#1e1913]'
+                  : isCompared
+                    ? 'border-sky-400/55 bg-sky-950/20'
+                    : 'border-[#b6a78d]/16 bg-[#0d0c0b] hover:border-[#b6a78d]/35',
+              )}
+            >
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  {depth > 0 && <GitBranch className="h-3.5 w-3.5 shrink-0 text-sky-400" />}
+                  <span className="truncate font-serif text-base font-semibold text-[#e7dcc6]">
+                    {item.title}
+                  </span>
+                  {isActive && (
+                    <span className="rounded-sm border border-[#c99348]/55 bg-[#c99348]/15 px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-[#e7c78f]">
+                      Activa
+                    </span>
+                  )}
+                  {isCompared && (
+                    <span className="rounded-sm border border-sky-400/50 bg-sky-500/15 px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-sky-200">
+                      Comparada
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[10.5px] text-[#b6a78d]">
+                  <span className="tabular-nums">Turnos: {item.latest_turn}</span>
+                  <span>•</span>
+                  <span className="tabular-nums">Seed {item.seed}</span>
+                  {parentTitle && item.forked_from_turn !== null && (
+                    <>
+                      <span>•</span>
+                      <span className="text-sky-300">
+                        Rama de «{parentTitle}» (T{item.forked_from_turn})
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                {!isActive && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playPaperRustle();
+                      void selectTimeline(item.id);
+                    }}
+                    className="rounded-sm border border-[#b6a78d]/25 bg-[#151311] px-2.5 py-1 font-mono text-[11px] text-[#e7dcc6] transition hover:border-[#c99348]/60 hover:text-[#e7c78f]"
+                  >
+                    Cargar
+                  </button>
+                )}
+
+                {activeTimeline && !isActive && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isCompared) {
+                        clearComparison();
+                      } else {
+                        void loadComparison(activeTimeline.id, item.id);
+                      }
+                    }}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-sm border px-2.5 py-1 font-mono text-[11px] transition',
+                      isCompared
+                        ? 'border-sky-400 bg-sky-500/20 text-sky-100'
+                        : 'border-[#b6a78d]/25 bg-[#151311] text-sky-300 hover:border-sky-400/60',
+                    )}
+                  >
+                    <GitCompare className="h-3 w-3" />
+                    <span>{isCompared ? 'Comparando' : 'Comparar'}</span>
+                  </button>
+                )}
+
+                {confirmDeleteId === item.id ? (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={busyAction === `del-${item.id}`}
+                      onClick={() => {
+                        void handleDelete(item.id);
+                      }}
+                      className="rounded-sm border border-[#8f2d2a] bg-[#8f2d2a]/45 px-2 py-1 font-mono text-[10px] text-[#fde8e3] hover:bg-[#8f2d2a]/70"
+                    >
+                      Confirmar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="rounded-sm border border-[#b6a78d]/25 px-2 py-1 font-mono text-[10px] text-[#b6a78d]"
+                    >
+                      No
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteId(item.id)}
+                    title="Eliminar crónica"
+                    aria-label={`Eliminar crónica ${item.title}`}
+                    className="rounded-sm border border-[#b6a78d]/20 bg-[#151311] p-1.5 text-[#b6a78d] transition hover:border-[#8f2d2a]/70 hover:text-[#f0b4b0]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
-            {activeTimeline && (
+          );
+        })}
+      </div>
+    );
+  };
+
+  if (mode === 'drawer') {
+    return (
+      <div className="flex h-full flex-col overflow-hidden bg-[#12100e]">
+        {/* Fixed Drawer Header */}
+        <header className="shrink-0 border-b border-[#b6a78d]/15 bg-[#151311] px-4 py-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <GitBranch className="h-4 w-4 shrink-0 text-[#c99348]" />
+                <h2 className="truncate font-serif text-lg font-semibold text-[#e7dcc6]">
+                  Ramas y Archivo Temporal
+                </h2>
+              </div>
+              {activeTimeline && (
+                <p className="mt-0.5 truncate font-mono text-[10.5px] text-[#b6a78d]">
+                  Activa: {activeTimeline.title} · Turno {activeTimeline.latest_turn}
+                </p>
+              )}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
-                disabled={busyAction === 'export'}
                 onClick={() => {
-                  void handleExport();
+                  setActiveStageTab('archive');
+                  closeDrawer();
                 }}
-                className="inline-flex items-center gap-1.5 rounded-md border border-amber-400/50 bg-amber-500/15 px-2.5 py-1 font-mono text-[11px] text-amber-200 transition hover:bg-amber-500/25 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-sm border border-[#c99348]/55 bg-[#c99348]/15 px-2.5 py-1.5 font-mono text-[11px] font-medium text-[#e7c78f] transition hover:bg-[#c99348]/25"
               >
-                <Download className="h-3.5 w-3.5" />
-                Exportar .md
+                <BarChart3 className="h-3.5 w-3.5" />
+                <span>Ver analítica completa</span>
               </button>
-            )}
-          </div>
 
+              <button
+                type="button"
+                onClick={closeDrawer}
+                aria-label="Cerrar ramas y archivo temporal"
+                title="Cerrar"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-sm border border-[#b6a78d]/25 bg-[#1c1916] text-[#b6a78d] transition hover:border-[#c99348]/50 hover:text-[#e7dcc6]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {/* Scrollable Drawer Body */}
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
           {!activeTimeline ? (
-            <div className="rounded-lg border border-dashed border-slate-800 p-6 text-center text-xs text-slate-500">
+            <div className="rounded-lg border border-dashed border-[#b6a78d]/20 bg-[#151311] p-5 text-center text-xs text-[#b6a78d]">
               Selecciona una crónica guardada para renombrarla, exportarla o bifurcarla.
             </div>
           ) : (
-            <>
-              {/* Rename Milestone */}
-              <div className="flex flex-col gap-1.5">
-                <label
-                  htmlFor="rename-timeline-input"
-                  className="font-mono text-[11px] uppercase tracking-wider text-slate-400"
-                >
-                  Título / hito de la crónica activa
-                </label>
+            <section className="space-y-3.5 rounded-lg border border-[#b6a78d]/18 bg-[#151311] p-3.5">
+              {/* Rename + Export */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="drawer-rename-timeline"
+                    className="font-mono text-[10.5px] uppercase tracking-wider text-[#b6a78d]"
+                  >
+                    Renombrar crónica
+                  </label>
+                  <button
+                    type="button"
+                    disabled={busyAction === 'export'}
+                    onClick={() => {
+                      void handleExport();
+                    }}
+                    className="inline-flex items-center gap-1 rounded-sm border border-[#c99348]/45 bg-[#1c1916] px-2 py-1 font-mono text-[10.5px] text-[#e7c78f] transition hover:border-[#c99348] disabled:opacity-50"
+                  >
+                    <Download className="h-3 w-3" />
+                    <span>Exportar .md</span>
+                  </button>
+                </div>
+
                 <div className="flex gap-2">
                   <input
-                    id="rename-timeline-input"
+                    id="drawer-rename-timeline"
                     type="text"
                     value={renameTitle}
                     onChange={(e) =>
-                      activeTimeline &&
                       setDraftRename({ id: activeTimeline.id, value: e.target.value })
                     }
-                    placeholder="Nombre del hito..."
-                    className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-[#0b0f16] px-3 py-2 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                    placeholder="Nombre del hito…"
+                    className="min-w-0 flex-1 rounded-sm border border-[#b6a78d]/25 bg-[#0d0c0b] px-2.5 py-1.5 text-xs text-[#e7dcc6] focus:border-[#c99348] focus:outline-none"
                   />
                   <button
                     type="button"
@@ -291,78 +483,60 @@ export function TimelineArchive() {
                     onClick={() => {
                       void handleRename();
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-xs text-amber-200 transition hover:border-amber-400/60 disabled:opacity-50"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-sm border border-[#b6a78d]/25 bg-[#1c1916] px-2.5 py-1.5 font-mono text-[11px] text-[#e7c78f] transition hover:border-[#c99348]/60 disabled:opacity-50"
                   >
                     {renameSaved ? (
                       <>
                         <Check className="h-3.5 w-3.5 text-emerald-400" />
-                        Guardado
+                        <span>Guardado</span>
                       </>
                     ) : (
                       <>
                         <Pencil className="h-3.5 w-3.5" />
-                        Guardar
+                        <span>Guardar</span>
                       </>
                     )}
                   </button>
                 </div>
               </div>
 
-              {/* Fork from any past turn */}
-              <div className="flex flex-col gap-2.5 rounded-lg border border-slate-800 bg-[#0b0f16] p-3">
-                <div className="flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-sky-300">
+              {/* Fork from any turn */}
+              <div className="space-y-2 rounded-md border border-[#b6a78d]/16 bg-[#0d0c0b] p-3">
+                <div className="flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-wider text-sky-300">
                   <GitBranch className="h-3.5 w-3.5" />
-                  <span>Bifurcar desde un turno pasado</span>
+                  <span>Bifurcar desde cualquier turno</span>
                 </div>
 
-                <div className="grid grid-cols-[120px_minmax(0,1fr)] gap-2">
-                  <div>
-                    <label
-                      htmlFor="fork-turn-select"
-                      className="block font-mono text-[10px] text-slate-400"
-                    >
-                      Turno origen
-                    </label>
-                    <select
-                      id="fork-turn-select"
-                      value={forkFromTurn}
-                      onChange={(e) => {
-                        if (!activeTimeline) return;
-                        const turnVal = Number(e.target.value);
-                        setDraftForkTurn({ id: activeTimeline.id, value: turnVal });
-                        setDraftForkTitle({
-                          id: activeTimeline.id,
-                          value: `${activeTimeline.title} (Rama T${turnVal})`,
-                        });
-                      }}
-                      className="mt-1 w-full rounded-md border border-slate-700 bg-[#111620] px-2 py-1.5 font-mono text-xs text-slate-100 focus:border-sky-400 focus:outline-none"
-                    >
-                      {turnOptions.map((t) => (
-                        <option key={t} value={t}>
-                          Turno {t}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                <div className="grid grid-cols-[110px_minmax(0,1fr)] gap-2">
+                  <select
+                    aria-label="Turno origen para bifurcar"
+                    value={forkFromTurn}
+                    onChange={(e) => {
+                      const turnVal = Number(e.target.value);
+                      setDraftForkTurn({ id: activeTimeline.id, value: turnVal });
+                      setDraftForkTitle({
+                        id: activeTimeline.id,
+                        value: `${activeTimeline.title} (Rama T${turnVal})`,
+                      });
+                    }}
+                    className="min-w-0 rounded-sm border border-[#b6a78d]/25 bg-[#151311] px-2 py-1.5 font-mono text-xs text-[#e7dcc6] focus:border-sky-400 focus:outline-none"
+                  >
+                    {turnOptions.map((t) => (
+                      <option key={t} value={t}>
+                        Turno {t}
+                      </option>
+                    ))}
+                  </select>
 
-                  <div>
-                    <label
-                      htmlFor="fork-title-input"
-                      className="block font-mono text-[10px] text-slate-400"
-                    >
-                      Título de la nueva rama
-                    </label>
-                    <input
-                      id="fork-title-input"
-                      type="text"
-                      value={forkTitle}
-                      onChange={(e) =>
-                        activeTimeline &&
-                        setDraftForkTitle({ id: activeTimeline.id, value: e.target.value })
-                      }
-                      className="mt-1 w-full rounded-md border border-slate-700 bg-[#111620] px-2.5 py-1.5 text-xs text-slate-100 focus:border-sky-400 focus:outline-none"
-                    />
-                  </div>
+                  <input
+                    aria-label="Título de la nueva rama"
+                    type="text"
+                    value={forkTitle}
+                    onChange={(e) =>
+                      setDraftForkTitle({ id: activeTimeline.id, value: e.target.value })
+                    }
+                    className="min-w-0 rounded-sm border border-[#b6a78d]/25 bg-[#151311] px-2.5 py-1.5 text-xs text-[#e7dcc6] focus:border-sky-400 focus:outline-none"
+                  />
                 </div>
 
                 <button
@@ -371,213 +545,236 @@ export function TimelineArchive() {
                   onClick={() => {
                     void handleFork();
                   }}
-                  className="inline-flex items-center justify-center gap-2 rounded-lg border border-sky-400/50 bg-sky-500/15 px-3 py-2 font-mono text-xs font-medium text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-50"
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-sm border border-sky-400/50 bg-sky-500/15 px-3 py-1.5 font-mono text-xs font-medium text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-50"
                 >
                   <GitBranch className="h-3.5 w-3.5" />
-                  Crear rama desde Turno {forkFromTurn}
+                  <span>Bifurcar desde Turno {forkFromTurn}</span>
                 </button>
               </div>
-            </>
-          )}
-        </section>
 
-        {/* Saved Chronicles Tree / List */}
-        <section className="flex flex-col gap-3 rounded-xl border border-slate-800 bg-[#10151e] p-4 shadow-xl">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
-            <div className="flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-amber-300">
-              <FolderOpen className="h-4 w-4" />
-              <span>Crónicas Guardadas ({timelines.length})</span>
-            </div>
-            <span className="font-mono text-[11px] text-slate-400">
-              Árbol de líneas temporales y ramificaciones
-            </span>
-          </div>
-
-          {orderedTimelines.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-slate-800 p-8 text-center text-xs text-slate-500">
-              Todavía no hay crónicas persistidas en el archivo.
-            </div>
-          ) : (
-            <div className="flex max-h-72 flex-col gap-2 overflow-y-auto pr-1">
-              {orderedTimelines.map(({ item, depth, parentTitle }) => {
-                const isActive = activeTimeline?.id === item.id;
-                const isCompared = comparisonTargetId === item.id;
-
-                return (
-                  <div
-                    key={item.id}
-                    style={{ marginLeft: `${depth * 18}px` }}
-                    className={cn(
-                      'flex flex-col gap-2 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between',
-                      isActive
-                        ? 'border-amber-400/60 bg-amber-950/20'
-                        : isCompared
-                          ? 'border-sky-400/50 bg-sky-950/20'
-                          : 'border-slate-800 bg-[#0b0f16]'
-                    )}
+              {/* Quick Comparison Selector */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="drawer-compare-select"
+                  className="flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-wider text-[#b6a78d]"
+                >
+                  <GitCompare className="h-3.5 w-3.5 text-sky-300" />
+                  <span>Comparación rápida con otra rama</span>
+                </label>
+                <div className="flex items-center gap-2">
+                  <select
+                    id="drawer-compare-select"
+                    disabled={otherComparableTimelines.length === 0}
+                    value={comparisonTargetId ?? ''}
+                    onChange={(e) => handleCompareChange(e.target.value)}
+                    className="min-w-0 flex-1 rounded-sm border border-[#b6a78d]/25 bg-[#0d0c0b] px-2.5 py-1.5 font-mono text-xs text-[#e7dcc6] focus:border-sky-400 focus:outline-none disabled:opacity-50"
                   >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        {depth > 0 && <GitBranch className="h-3.5 w-3.5 shrink-0 text-sky-400" />}
-                        <span className="truncate font-serif text-base font-semibold text-amber-100">
-                          {item.title}
-                        </span>
-                        {isActive && (
-                          <span className="rounded border border-amber-400/50 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-amber-200">
-                            Activa
-                          </span>
-                        )}
-                        {isCompared && (
-                          <span className="rounded border border-sky-400/50 bg-sky-500/15 px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-sky-200">
-                            Comparada
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[10.5px] text-slate-400">
-                        <span>Turnos: {item.latest_turn}</span>
-                        <span>•</span>
-                        <span>Seed {item.seed}</span>
-                        {parentTitle && item.forked_from_turn !== null && (
-                          <>
-                            <span>•</span>
-                            <span className="text-sky-300">
-                              Rama de «{parentTitle}» (T{item.forked_from_turn})
-                            </span>
-                          </>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                      {!isActive && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playPaperRustle();
-                            void selectTimeline(item.id);
-                          }}
-                          className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1 font-mono text-[11px] text-slate-200 transition hover:border-amber-400/60 hover:text-amber-200"
-                        >
-                          Cargar
-                        </button>
-                      )}
-
-                      {activeTimeline && !isActive && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void loadComparison(activeTimeline.id, item.id);
-                          }}
-                          className={cn(
-                            'inline-flex items-center gap-1 rounded border px-2.5 py-1 font-mono text-[11px] transition',
-                            isCompared
-                              ? 'border-sky-400 bg-sky-500/20 text-sky-100'
-                              : 'border-slate-700 bg-slate-900 text-sky-300 hover:border-sky-400/60'
-                          )}
-                        >
-                          <GitCompare className="h-3 w-3" />
-                          Comparar
-                        </button>
-                      )}
-
-                      {confirmDeleteId === item.id ? (
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            disabled={busyAction === `del-${item.id}`}
-                            onClick={() => {
-                              void handleDelete(item.id);
-                            }}
-                            className="rounded border border-rose-500 bg-rose-700/40 px-2 py-1 font-mono text-[10px] text-rose-100 hover:bg-rose-700/60"
-                          >
-                            Confirmar
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteId(null)}
-                            className="rounded border border-slate-700 px-2 py-1 font-mono text-[10px] text-slate-400"
-                          >
-                            No
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(item.id)}
-                          title="Eliminar crónica"
-                          className="rounded border border-slate-800 bg-slate-900/60 p-1.5 text-slate-400 transition hover:border-rose-500/50 hover:text-rose-300"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                    <option value="">Sin comparación activa</option>
+                    {otherComparableTimelines.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.title} (T{t.latest_turn})
+                      </option>
+                    ))}
+                  </select>
+                  {comparisonData && (
+                    <button
+                      type="button"
+                      onClick={clearComparison}
+                      className="rounded-sm border border-[#b6a78d]/25 bg-[#1c1916] px-2.5 py-1.5 font-mono text-[11px] text-[#b6a78d] hover:text-[#e7dcc6]"
+                    >
+                      Limpiar
+                    </button>
+                  )}
+                </div>
+                {comparisonData && (
+                  <p className="font-mono text-[10.5px] text-sky-300">
+                    Comparando con «{otherLabel}». Pulsa «Ver analítica completa» para ver las 4
+                    gráficas superpuestas.
+                  </p>
+                )}
+              </div>
+            </section>
           )}
-        </section>
-      </div>
 
-      {/* Analytics Section with Recharts */}
-      <section className="flex flex-col gap-4 rounded-xl border border-slate-800 bg-[#10151e] p-5 shadow-xl">
-        <div className="flex flex-col gap-3 border-b border-slate-800 pb-4 md:flex-row md:items-center md:justify-between">
-          <div>
-            <div className="flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-amber-300">
-              <TrendingUp className="h-4 w-4" />
-              <span>Analítica Económica y Moral por Turno</span>
+          {/* Hierarchical Chronicles List */}
+          <section className="space-y-2.5 rounded-lg border border-[#b6a78d]/18 bg-[#151311] p-3.5">
+            <div className="flex items-center justify-between border-b border-[#b6a78d]/15 pb-2">
+              <div className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-[#c99348]">
+                <FolderOpen className="h-3.5 w-3.5" />
+                <span>Crónicas Guardadas ({timelines.length})</span>
+              </div>
             </div>
-            <p className="mt-1 text-xs text-slate-400">
-              Evolución histórica de precios, reservas, cohesión social y desigualdad.
-            </p>
-          </div>
+            {renderChronicleTree(true)}
+          </section>
+        </div>
+      </div>
+    );
+  }
 
-          <div className="flex flex-wrap items-center gap-2">
+  // Full-screen 'stage' mode (Archivo y Analítica)
+  return (
+    <div className="h-full w-full space-y-5 overflow-y-auto bg-[#090d12] p-4 lg:p-5">
+      {/* Top Management Bar in one clean row */}
+      <section className="rounded-xl border border-slate-800 bg-[#10151e] p-4 shadow-xl">
+        <div className="grid grid-cols-1 items-end gap-3 md:grid-cols-2 xl:grid-cols-[minmax(220px,1.25fr)_auto_minmax(300px,1.6fr)_minmax(220px,1.15fr)]">
+          {/* 1. Rename chronicle */}
+          <div className="min-w-0">
             <label
-              htmlFor="compare-timeline-select"
-              className="font-mono text-[11px] text-slate-400"
+              htmlFor="stage-rename-timeline-input"
+              className="mb-1 block font-mono text-[10.5px] uppercase tracking-wider text-slate-400"
             >
-              Superponer línea:
+              Renombrar crónica
             </label>
-            <select
-              id="compare-timeline-select"
-              disabled={!activeTimeline || otherComparableTimelines.length === 0}
-              value={comparisonTargetId ?? ''}
-              onChange={(e) => {
-                const target = e.target.value;
-                if (!activeTimeline) return;
-                if (!target) {
-                  clearComparison();
-                } else {
-                  void loadComparison(activeTimeline.id, target);
+            <div className="flex gap-1.5">
+              <input
+                id="stage-rename-timeline-input"
+                type="text"
+                disabled={!activeTimeline}
+                value={renameTitle}
+                onChange={(e) =>
+                  activeTimeline &&
+                  setDraftRename({ id: activeTimeline.id, value: e.target.value })
                 }
-              }}
-              className="rounded-lg border border-slate-700 bg-[#0b0f16] px-3 py-1.5 font-mono text-xs text-slate-200 focus:border-sky-400 focus:outline-none disabled:opacity-50"
-            >
-              <option value="">Sin comparación</option>
-              {otherComparableTimelines.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.title} (T{t.latest_turn})
-                </option>
-              ))}
-            </select>
-
-            {comparisonData && (
+                placeholder="Título del hito…"
+                className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-[#0b0f16] px-3 py-1.5 text-xs text-slate-100 focus:border-amber-400 focus:outline-none disabled:opacity-50"
+              />
               <button
                 type="button"
-                onClick={clearComparison}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-slate-300 hover:border-rose-400/50 hover:text-rose-200"
+                disabled={!activeTimeline || busyAction === 'rename' || !renameTitle.trim()}
+                onClick={() => {
+                  void handleRename();
+                }}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 font-mono text-xs text-amber-200 transition hover:border-amber-400/60 disabled:opacity-50"
               >
-                <X className="h-3.5 w-3.5" />
-                Limpiar
+                {renameSaved ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                    <span>Guardado</span>
+                  </>
+                ) : (
+                  <>
+                    <Pencil className="h-3.5 w-3.5" />
+                    <span>Guardar</span>
+                  </>
+                )}
               </button>
-            )}
+            </div>
+          </div>
+
+          {/* 2. Export Markdown (.md) */}
+          <div className="flex flex-col">
+            <span className="mb-1 block font-mono text-[10.5px] uppercase tracking-wider text-slate-400">
+              Expediente
+            </span>
+            <button
+              type="button"
+              disabled={!activeTimeline || busyAction === 'export'}
+              onClick={() => {
+                void handleExport();
+              }}
+              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-amber-400/50 bg-amber-500/15 px-3.5 py-1.5 font-mono text-xs text-amber-200 transition hover:bg-amber-500/25 disabled:opacity-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Exportar Markdown (.md)</span>
+            </button>
+          </div>
+
+          {/* 3. Fork from turn N */}
+          <div className="min-w-0">
+            <label
+              htmlFor="stage-fork-turn-select"
+              className="mb-1 block font-mono text-[10.5px] uppercase tracking-wider text-sky-300"
+            >
+              Bifurcar desde turno N
+            </label>
+            <div className="flex gap-1.5">
+              <select
+                id="stage-fork-turn-select"
+                disabled={!activeTimeline}
+                value={forkFromTurn}
+                onChange={(e) => {
+                  if (!activeTimeline) return;
+                  const turnVal = Number(e.target.value);
+                  setDraftForkTurn({ id: activeTimeline.id, value: turnVal });
+                  setDraftForkTitle({
+                    id: activeTimeline.id,
+                    value: `${activeTimeline.title} (Rama T${turnVal})`,
+                  });
+                }}
+                className="w-28 shrink-0 rounded-lg border border-slate-700 bg-[#0b0f16] px-2 py-1.5 font-mono text-xs text-slate-100 focus:border-sky-400 focus:outline-none disabled:opacity-50"
+              >
+                {turnOptions.map((t) => (
+                  <option key={t} value={t}>
+                    Turno {t}
+                  </option>
+                ))}
+              </select>
+              <input
+                aria-label="Título de la nueva rama"
+                type="text"
+                disabled={!activeTimeline}
+                value={forkTitle}
+                onChange={(e) =>
+                  activeTimeline &&
+                  setDraftForkTitle({ id: activeTimeline.id, value: e.target.value })
+                }
+                placeholder="Nombre de la rama…"
+                className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-[#0b0f16] px-2.5 py-1.5 text-xs text-slate-100 focus:border-sky-400 focus:outline-none disabled:opacity-50"
+              />
+              <button
+                type="button"
+                disabled={!activeTimeline || busyAction === 'fork' || !forkTitle.trim()}
+                onClick={() => {
+                  void handleFork();
+                }}
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-sky-400/50 bg-sky-500/15 px-3 py-1.5 font-mono text-xs font-medium text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-50"
+              >
+                <GitBranch className="h-3.5 w-3.5" />
+                <span>Bifurcar T{forkFromTurn}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* 4. Compare with another branch */}
+          <div className="min-w-0">
+            <label
+              htmlFor="stage-compare-timeline-select"
+              className="mb-1 block font-mono text-[10.5px] uppercase tracking-wider text-slate-400"
+            >
+              Comparar con otra rama
+            </label>
+            <div className="flex gap-1.5">
+              <select
+                id="stage-compare-timeline-select"
+                disabled={!activeTimeline || otherComparableTimelines.length === 0}
+                value={comparisonTargetId ?? ''}
+                onChange={(e) => handleCompareChange(e.target.value)}
+                className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-[#0b0f16] px-3 py-1.5 font-mono text-xs text-slate-200 focus:border-sky-400 focus:outline-none disabled:opacity-50"
+              >
+                <option value="">Sin comparación</option>
+                {otherComparableTimelines.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.title} (T{t.latest_turn})
+                  </option>
+                ))}
+              </select>
+              {comparisonData && (
+                <button
+                  type="button"
+                  onClick={clearComparison}
+                  title="Limpiar comparación"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-slate-300 hover:border-rose-400/50 hover:text-rose-200"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span>Limpiar</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
         {comparisonData && (
-          <div className="flex flex-wrap items-center gap-4 rounded-lg border border-sky-500/30 bg-sky-950/20 px-3.5 py-2 font-mono text-[11px] text-slate-300">
+          <div className="mt-3 flex flex-wrap items-center gap-4 rounded-lg border border-sky-500/30 bg-sky-950/20 px-3.5 py-2 font-mono text-[11px] text-slate-300">
             <span className="flex items-center gap-2">
               <span className="h-0.5 w-5 bg-[#d99b43]" />
               Base sólida: <strong className="text-amber-200">{baseLabel}</strong>
@@ -593,19 +790,36 @@ export function TimelineArchive() {
             )}
           </div>
         )}
+      </section>
+
+      {/* Wide 4 Recharts Grid */}
+      <section className="space-y-4 rounded-xl border border-slate-800 bg-[#10151e] p-5 shadow-xl">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+          <div className="flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-amber-300">
+            <TrendingUp className="h-4 w-4" />
+            <span>Analítica Económica y Moral por Turno</span>
+          </div>
+          <span className="font-mono text-[11px] text-slate-400">
+            Series históricas de precios, cohesión vecinal, conflicto y desigualdad
+          </span>
+        </div>
 
         {chartData.length === 0 ? (
           <div className="rounded-lg border border-dashed border-slate-800 p-10 text-center text-xs text-slate-500">
             Ejecuta al menos un turno para generar las series históricas de métricas.
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
             {/* Chart 1: Bread Price & Food Reserve */}
-            <div className="rounded-xl border border-slate-800 bg-[#0b0f16] p-4">
-              <h3 className="mb-3 font-serif text-base font-semibold text-amber-100">
+            <article className="rounded-xl border border-slate-800 bg-[#0b0f16] p-4">
+              <h3 className="font-serif text-base font-semibold text-amber-100">
                 Precio del Pan y Reserva Alimentaria
               </h3>
-              <div className="h-64 w-full">
+              <p className="mt-0.5 mb-3 text-xs text-slate-400">
+                Mide la escasez material: cuando baja la reserva de grano, el precio del pan sube y
+                ahoga a los hogares.
+              </p>
+              <div className="h-60 w-full">
                 <ResponsiveContainer width="100%" height={240}>
                   <LineChart data={chartData} margin={{ top: 10, right: 16, left: 0, bottom: 4 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
@@ -672,14 +886,18 @@ export function TimelineArchive() {
                   </LineChart>
                 </ResponsiveContainer>
               </div>
-            </div>
+            </article>
 
             {/* Chart 2: Average Trust & Average Morale */}
-            <div className="rounded-xl border border-slate-800 bg-[#0b0f16] p-4">
-              <h3 className="mb-3 font-serif text-base font-semibold text-amber-100">
+            <article className="rounded-xl border border-slate-800 bg-[#0b0f16] p-4">
+              <h3 className="font-serif text-base font-semibold text-amber-100">
                 Confianza Media y Moral Media
               </h3>
-              <div className="h-64 w-full">
+              <p className="mt-0.5 mb-3 text-xs text-slate-400">
+                Mide la cohesión cívica: muestra si la cooperación entre vecinos resiste o se
+                quiebra bajo la presión.
+              </p>
+              <div className="h-60 w-full">
                 <ResponsiveContainer width="100%" height={240}>
                   <LineChart data={chartData} margin={{ top: 10, right: 16, left: 0, bottom: 4 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
@@ -740,20 +958,30 @@ export function TimelineArchive() {
                   </LineChart>
                 </ResponsiveContainer>
               </div>
-            </div>
+            </article>
 
             {/* Chart 3: Urban Tension, Crimes & Revealed Secrets */}
-            <div className="rounded-xl border border-slate-800 bg-[#0b0f16] p-4">
-              <h3 className="mb-3 font-serif text-base font-semibold text-amber-100">
+            <article className="rounded-xl border border-slate-800 bg-[#0b0f16] p-4">
+              <h3 className="font-serif text-base font-semibold text-amber-100">
                 Tensión Urbana, Crímenes y Secretos Revelados
               </h3>
-              <div className="h-64 w-full">
+              <p className="mt-0.5 mb-3 text-xs text-slate-400">
+                Mide el deterioro del orden: cruza la crispación ambiental con hurtos, delaciones y
+                escándalos destapados.
+              </p>
+              <div className="h-60 w-full">
                 <ResponsiveContainer width="100%" height={240}>
                   <LineChart data={chartData} margin={{ top: 10, right: 16, left: 0, bottom: 4 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
                     <XAxis dataKey="turn_number" stroke="#94a3b8" fontSize={11} />
                     <YAxis yAxisId="tension" stroke="#d99b43" fontSize={11} />
-                    <YAxis yAxisId="counts" orientation="right" stroke="#b43b37" fontSize={11} allowDecimals={false} />
+                    <YAxis
+                      yAxisId="counts"
+                      orientation="right"
+                      stroke="#b43b37"
+                      fontSize={11}
+                      allowDecimals={false}
+                    />
                     <Tooltip contentStyle={TOOLTIP_STYLE} />
                     <Legend wrapperStyle={{ fontSize: '11px' }} />
                     {forkTurnMarker !== null && (
@@ -835,14 +1063,18 @@ export function TimelineArchive() {
                   </LineChart>
                 </ResponsiveContainer>
               </div>
-            </div>
+            </article>
 
             {/* Chart 4: Gini Wealth Inequality Index */}
-            <div className="rounded-xl border border-slate-800 bg-[#0b0f16] p-4">
-              <h3 className="mb-3 font-serif text-base font-semibold text-amber-100">
+            <article className="rounded-xl border border-slate-800 bg-[#0b0f16] p-4">
+              <h3 className="font-serif text-base font-semibold text-amber-100">
                 Índice de Gini (Desigualdad de Riqueza)
               </h3>
-              <div className="h-64 w-full">
+              <p className="mt-0.5 mb-3 text-xs text-slate-400">
+                Mide la concentración de zlotys de 0 a 1: cuanto más cerca de 1, mayor brecha entre
+                acaudalados y desposeídos.
+              </p>
+              <div className="h-60 w-full">
                 <ResponsiveContainer width="100%" height={240}>
                   <LineChart data={chartData} margin={{ top: 10, right: 16, left: 0, bottom: 4 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
@@ -882,9 +1114,24 @@ export function TimelineArchive() {
                   </LineChart>
                 </ResponsiveContainer>
               </div>
-            </div>
+            </article>
           </div>
         )}
+      </section>
+
+      {/* Complete Saved Chronicles Tree */}
+      <section className="space-y-3 rounded-xl border border-slate-800 bg-[#10151e] p-5 shadow-xl">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+          <div className="flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-amber-300">
+            <FolderOpen className="h-4 w-4" />
+            <span>Árbol de Crónicas Guardadas ({timelines.length})</span>
+          </div>
+          <span className="font-mono text-[11px] text-slate-400">
+            Carga, compara o depura cualquier línea temporal y sus bifurcaciones
+          </span>
+        </div>
+
+        {renderChronicleTree(false)}
       </section>
     </div>
   );
