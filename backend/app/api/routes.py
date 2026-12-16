@@ -126,8 +126,10 @@ def _format_sse(event: str, data: dict[str, Any]) -> str:
 @router.get("/health", response_model=HealthResponse)
 async def get_health(request: Request) -> HealthResponse:
     ollama = _get_ollama(request)
-    db_ok, ollama_online = await asyncio.gather(check_db_ok(), ollama.is_online())
-    models = await ollama.list_models() if ollama_online else []
+    db_ok, (ollama_online, models) = await asyncio.gather(
+        check_db_ok(),
+        ollama.probe_status(),
+    )
     default_model = pick_default_model(models)
     status = "ok" if db_ok else "degraded"
     return HealthResponse(

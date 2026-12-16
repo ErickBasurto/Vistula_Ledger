@@ -166,7 +166,7 @@ def _parse_and_validate_decision(
 class OllamaClient:
     """Cliente asíncrono persistente para deliberación estructurada con Ollama."""
 
-    def __init__(self, base_url: str = "http://localhost:11434") -> None:
+    def __init__(self, base_url: str = "http://127.0.0.1:11434") -> None:
         self.base_url = base_url
         self._client = httpx.AsyncClient(
             base_url=base_url,
@@ -177,29 +177,8 @@ class OllamaClient:
     async def close(self) -> None:
         await self._client.aclose()
 
-    async def is_online(self) -> bool:
-        try:
-            resp = await self._client.get(
-                "/api/tags",
-                timeout=httpx.Timeout(4.0, connect=2.0),
-            )
-            return resp.status_code == 200
-        except (httpx.HTTPError, Exception):
-            return False
-
-    async def list_models(self) -> list[OllamaModelInfo]:
-        try:
-            resp = await self._client.get(
-                "/api/tags",
-                timeout=httpx.Timeout(5.0, connect=3.0),
-            )
-            if resp.status_code != 200:
-                return []
-            payload = resp.json()
-        except (httpx.HTTPError, ValueError, Exception):
-            return []
-
-        raw_models = payload.get("models") or []
+    def _parse_models_payload(self, payload: Any) -> list[OllamaModelInfo]:
+        raw_models = payload.get("models") or [] if isinstance(payload, dict) else []
         models: list[OllamaModelInfo] = []
         for item in raw_models:
             if not isinstance(item, dict):
@@ -224,6 +203,41 @@ class OllamaClient:
                 )
             )
         return models
+
+    async def probe_status(self) -> tuple[bool, list[OllamaModelInfo]]:
+        """Consulta única y rápida a /api/tags para /api/health (<= 1.8 s)."""
+        try:
+            resp = await self._client.get(
+                "/api/tags",
+                timeout=httpx.Timeout(1.8, connect=1.0),
+            )
+            if resp.status_code != 200:
+                return False, []
+            return True, self._parse_models_payload(resp.json())
+        except (httpx.HTTPError, ValueError, Exception):
+            return False, []
+
+    async def is_online(self) -> bool:
+        try:
+            resp = await self._client.get(
+                "/api/tags",
+                timeout=httpx.Timeout(1.5, connect=1.0),
+            )
+            return resp.status_code == 200
+        except (httpx.HTTPError, Exception):
+            return False
+
+    async def list_models(self) -> list[OllamaModelInfo]:
+        try:
+            resp = await self._client.get(
+                "/api/tags",
+                timeout=httpx.Timeout(2.0, connect=1.2),
+            )
+            if resp.status_code != 200:
+                return []
+            return self._parse_models_payload(resp.json())
+        except (httpx.HTTPError, ValueError, Exception):
+            return []
 
     async def _post_chat(self, payload: dict[str, Any]) -> dict[str, Any]:
         send_payload = dict(payload)
@@ -393,7 +407,7 @@ class OllamaClient:
         try:
             ps_resp = await self._client.get(
                 "/api/ps",
-                timeout=httpx.Timeout(3.0, connect=2.0),
+                timeout=httpx.Timeout(2.0, connect=1.0),
             )
             if ps_resp.status_code == 200:
                 ps_data = ps_resp.json()
@@ -413,7 +427,7 @@ class OllamaClient:
                 resp = await self._client.post(
                     "/api/generate",
                     json={"model": model, "keep_alive": 0},
-                    timeout=httpx.Timeout(5.0, connect=2.0),
+                    timeout=httpx.Timeout(3.0, connect=1.5),
                 )
                 if resp.status_code == 200:
                     unloaded.append(model)
