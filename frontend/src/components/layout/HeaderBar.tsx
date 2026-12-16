@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Cpu,
@@ -7,13 +7,13 @@ import {
   Package,
   Power,
   RefreshCw,
-  Volume2,
-  VolumeX,
   Wheat,
 } from 'lucide-react';
 
+import { playUiClick } from '../../lib/audio';
 import { cn } from '../../lib/cn';
 import { useLedgerStore } from '../../store/useLedgerStore';
+import { SoundMenu } from './SoundMenu';
 
 function isModelHeavy(name: string, isHeavyFlag: boolean): boolean {
   if (isHeavyFlag) return true;
@@ -80,12 +80,10 @@ export function HeaderBar() {
   const activeView = useLedgerStore((s) => s.activeView);
   const selectedModel = useLedgerStore((s) => s.selectedModel);
   const isRunningTurn = useLedgerStore((s) => s.isRunningTurn);
-  const muted = useLedgerStore((s) => s.muted);
 
   const setSelectedModel = useLedgerStore((s) => s.setSelectedModel);
   const refreshModels = useLedgerStore((s) => s.refreshModels);
   const setActiveView = useLedgerStore((s) => s.setActiveView);
-  const toggleMute = useLedgerStore((s) => s.toggleMute);
   const openTutorial = useLedgerStore((s) => s.openTutorial);
   const requestShutdown = useLedgerStore((s) => s.requestShutdown);
 
@@ -93,6 +91,18 @@ export function HeaderBar() {
 
   const models = health?.models ?? [];
   const ollamaOnline = health?.ollama_online ?? false;
+  const shouldPollOllama = health !== null && !health.ollama_online;
+
+  useEffect(() => {
+    if (!shouldPollOllama) return;
+    const intervalId = window.setInterval(() => {
+      void refreshModels();
+    }, 7000);
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [shouldPollOllama, refreshModels]);
+
   const latestTurn =
     activeTimeline && activeTimeline.turns.length > 0
       ? activeTimeline.turns[activeTimeline.turns.length - 1]
@@ -100,6 +110,7 @@ export function HeaderBar() {
   const latestWorld = latestTurn?.world_state ?? null;
 
   const selectedModelInfo = models.find((m) => m.name === selectedModel);
+  const hasSelectedInList = Boolean(selectedModelInfo);
   const selectedIsHeavy = selectedModelInfo
     ? isModelHeavy(selectedModelInfo.name, selectedModelInfo.is_heavy)
     : isModelHeavy(selectedModel, false);
@@ -108,6 +119,7 @@ export function HeaderBar() {
 
   const handleRefresh = async () => {
     if (isRefreshingModels) return;
+    playUiClick();
     setIsRefreshingModels(true);
     try {
       await refreshModels();
@@ -252,33 +264,43 @@ export function HeaderBar() {
             </span>
           </div>
 
-          <div className="flex items-center gap-1 rounded-sm border border-[#b6a78d]/25 bg-[#151311] px-2 py-1">
+          <div className="flex shrink-0 items-center gap-1 rounded-sm border border-[#b6a78d]/25 bg-[#151311] px-2 py-1">
             <Cpu className="h-3.5 w-3.5 shrink-0 text-[#c99348]" />
             <select
               aria-label="Seleccionar modelo de Ollama"
               value={selectedModel}
               disabled={isRunningTurn}
-              onChange={(e) => setSelectedModel(e.target.value)}
-              className="min-w-[155px] max-w-[240px] bg-transparent font-mono text-xs text-[#e7dcc6] focus:outline-none disabled:opacity-50"
+              onChange={(e) => {
+                playUiClick();
+                setSelectedModel(e.target.value);
+              }}
+              className="w-auto min-w-[165px] max-w-[260px] cursor-pointer bg-transparent pr-1 font-mono text-xs text-[#e7dcc6] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
             >
               {models.length === 0 ? (
                 <option value={selectedModel} className="bg-[#151311] text-[#e7dcc6]">
                   {selectedModel}
                 </option>
               ) : (
-                models.map((model) => {
-                  const heavy = isModelHeavy(model.name, model.is_heavy);
-                  const sizeLabel = model.parameter_size || `${model.size_gb.toFixed(1)}GB`;
-                  return (
-                    <option
-                      key={model.name}
-                      value={model.name}
-                      className="bg-[#151311] text-[#e7dcc6]"
-                    >
-                      {model.name} ({sizeLabel}){heavy ? ' · Pesado' : ''}
+                <>
+                  {!hasSelectedInList && selectedModel && (
+                    <option value={selectedModel} className="bg-[#151311] text-[#e7dcc6]">
+                      {selectedModel}
                     </option>
-                  );
-                })
+                  )}
+                  {models.map((model) => {
+                    const heavy = isModelHeavy(model.name, model.is_heavy);
+                    const sizeLabel = model.parameter_size || `${model.size_gb.toFixed(1)}GB`;
+                    return (
+                      <option
+                        key={model.name}
+                        value={model.name}
+                        className="bg-[#151311] text-[#e7dcc6]"
+                      >
+                        {model.name} ({sizeLabel}){heavy ? ' · Pesado' : ''}
+                      </option>
+                    );
+                  })}
+                </>
               )}
             </select>
             {selectedIsHeavy && (
@@ -306,20 +328,7 @@ export function HeaderBar() {
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={toggleMute}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-sm border border-[#b6a78d]/25 bg-[#151311] px-2 py-1 text-xs text-[#b6a78d] transition hover:border-[#c99348]/50 hover:text-[#e7dcc6]"
-            title={muted ? 'Activar audio ambiental' : 'Silenciar audio'}
-            aria-label={muted ? 'Activar audio ambiental' : 'Silenciar audio'}
-          >
-            {muted ? (
-              <VolumeX className="h-3.5 w-3.5 shrink-0" />
-            ) : (
-              <Volume2 className="h-3.5 w-3.5 shrink-0 text-[#c99348]" />
-            )}
-            <span className="hidden 2xl:inline">{muted ? 'Silencio' : 'Sonido'}</span>
-          </button>
+          <SoundMenu />
 
           {isWorkspace && (
             <button
@@ -336,7 +345,10 @@ export function HeaderBar() {
 
           <button
             type="button"
-            onClick={requestShutdown}
+            onClick={() => {
+              playUiClick();
+              requestShutdown();
+            }}
             className="inline-flex shrink-0 items-center gap-1.5 rounded-sm border border-[#8f2d2a]/60 bg-[#8f2d2a]/20 px-2.5 py-1 text-xs font-medium text-[#f0c7c4] transition hover:border-[#8f2d2a] hover:bg-[#8f2d2a]/40"
             title="Liberar VRAM, consolidar SQLite y cerrar aplicación"
           >

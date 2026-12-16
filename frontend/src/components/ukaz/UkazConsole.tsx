@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 
-import { playWaxSealStamp } from '../../lib/audio';
+import { playUiClick } from '../../lib/audio';
 import { cn } from '../../lib/cn';
 import { useLedgerStore } from '../../store/useLedgerStore';
 import type { CharacterDef, UkazType } from '../../types/api';
@@ -201,7 +201,6 @@ export function UkazConsole() {
   const activeTimeline = useLedgerStore((s) => s.activeTimeline);
   const characters = useLedgerStore((s) => s.characters);
   const isRunningTurn = useLedgerStore((s) => s.isRunningTurn);
-  const muted = useLedgerStore((s) => s.muted);
   const applyUkaz = useLedgerStore((s) => s.applyUkaz);
   const closeDrawer = useLedgerStore((s) => s.closeDrawer);
 
@@ -244,10 +243,6 @@ export function UkazConsole() {
       const effectiveTarget =
         selectedMeta.supportsTarget && targetId.trim() !== '' ? targetId : null;
       await applyUkaz(selectedType, intensity, effectiveTarget);
-
-      if (!muted) {
-        playWaxSealStamp();
-      }
 
       setIssuedSeal({
         stampKey: Date.now(),
@@ -315,7 +310,10 @@ export function UkazConsole() {
                 <button
                   key={opt.type}
                   type="button"
-                  onClick={() => setSelectedType(opt.type)}
+                  onClick={() => {
+                    playUiClick();
+                    setSelectedType(opt.type);
+                  }}
                   className={cn(
                     'flex min-w-0 flex-col items-start rounded-lg border p-4 text-left transition',
                     isSelected
@@ -365,7 +363,10 @@ export function UkazConsole() {
                   <button
                     key={lvl}
                     type="button"
-                    onClick={() => setIntensity(lvl)}
+                    onClick={() => {
+                      playUiClick();
+                      setIntensity(lvl);
+                    }}
                     className={cn(
                       'min-w-0 rounded-md border px-2 py-2 text-center font-mono text-[11px] whitespace-nowrap transition sm:text-xs',
                       active

@@ -3,11 +3,18 @@ import { create } from 'zustand';
 import * as api from '../lib/api';
 import {
   isMuted,
-  playPaperRustle,
-  playTurnBell,
-  playTypewriterTick,
-  playWaxSealStamp,
+  playAgentType,
+  playDistrictSelect,
+  playDrawerToggle,
+  playError,
+  playEventAltruism,
+  playEventBetrayal,
+  playPaperFlip,
+  playTurnComplete,
+  playTurnStart,
+  playWaxSeal,
   setMuted,
+  subscribeAudio,
 } from '../lib/audio';
 import type {
   AgentDecisionResult,
@@ -222,19 +229,33 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
 
   refreshModels: async () => {
     try {
-      const [ollamaResult, healthResult] = await Promise.all([
-        api.getOllamaModels(),
+      const [healthResult, ollamaResult] = await Promise.all([
         api.getHealth().catch(() => null),
+        api.getOllamaModels().catch(() => null),
       ]);
 
+      if (!healthResult && !ollamaResult) {
+        return;
+      }
+
       const prevHealth = get().health;
-      const models = ollamaResult.models.length > 0
-        ? ollamaResult.models
-        : (healthResult?.models ?? prevHealth?.models ?? []);
-      const ollamaOnline = healthResult?.ollama_online ?? ollamaResult.ollama_online;
+      const healthModels = healthResult?.models ?? [];
+      const ollamaModels = ollamaResult?.models ?? [];
+      const models =
+        healthModels.length > 0
+          ? healthModels
+          : ollamaModels.length > 0
+            ? ollamaModels
+            : [];
+
+      const ollamaOnline =
+        healthResult !== null
+          ? healthResult.ollama_online
+          : (ollamaResult?.ollama_online ?? prevHealth?.ollama_online ?? false);
+
       const defaultModel =
-        ollamaResult.default_model ??
         healthResult?.default_model ??
+        ollamaResult?.default_model ??
         prevHealth?.default_model ??
         'qwen2.5:7b';
 
@@ -242,7 +263,9 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
       const nextSelected =
         models.some((m) => m.name === currentSelected)
           ? currentSelected
-          : (models[0]?.name ?? currentSelected ?? defaultModel);
+          : models.some((m) => m.name === defaultModel)
+            ? defaultModel
+            : (models[0]?.name ?? currentSelected ?? defaultModel);
 
       set({
         health: {
@@ -254,13 +277,8 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
         },
         selectedModel: nextSelected,
       });
-    } catch (error) {
-      set({
-        errorBanner:
-          error instanceof Error
-            ? error.message
-            : 'No se pudieron actualizar los modelos de Ollama.',
-      });
+    } catch {
+      // Non-blocking refresh; keep current status intact
     }
   },
 
@@ -299,7 +317,7 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
     });
     try {
       const detail = await api.getTimeline(timelineId);
-      playPaperRustle();
+      playPaperFlip();
       set((state) => ({
         activeTimeline: detail,
         selectedModel: detail.model_name || state.selectedModel,
@@ -314,6 +332,7 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
         isLoading: false,
       }));
     } catch (error) {
+      playError();
       set({
         isLoading: false,
         errorBanner:
@@ -330,7 +349,7 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
         ...payload,
         model_name: payload.model_name ?? get().selectedModel,
       });
-      playWaxSealStamp();
+      playWaxSeal();
       set((state) => ({
         activeTimeline: created,
         timelines: upsertSummary(state.timelines, toSummary(created)),
@@ -352,6 +371,7 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
       }));
       return created;
     } catch (error) {
+      playError();
       set({
         isLoading: false,
         errorBanner:
@@ -374,6 +394,7 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
             : state.activeTimeline,
       }));
     } catch (error) {
+      playError();
       set({
         errorBanner:
           error instanceof Error ? error.message : 'No se pudo renombrar la crónica.',
@@ -405,6 +426,7 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
         };
       });
     } catch (error) {
+      playError();
       set({
         errorBanner:
           error instanceof Error ? error.message : 'No se pudo eliminar la crónica.',
@@ -419,7 +441,7 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
         from_turn: fromTurn,
         title: title.trim() || `Bifurcación T${fromTurn}`,
       });
-      playWaxSealStamp();
+      playWaxSeal();
       set((state) => ({
         activeTimeline: forked,
         timelines: upsertSummary(state.timelines, toSummary(forked)),
@@ -430,6 +452,7 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
       }));
       return forked;
     } catch (error) {
+      playError();
       set({
         isLoading: false,
         errorBanner:
@@ -484,7 +507,10 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
     set({ errorBanner: null });
     try {
       const result = await api.applyUkaz(active.id, payload);
-      playWaxSealStamp();
+      playWaxSeal();
+      if (payload.ukaz_type === 'amnistia' || payload.ukaz_type === 'racion_extra') {
+        window.setTimeout(() => playEventAltruism(), 150);
+      }
 
       if (
         result &&
@@ -529,6 +555,7 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
         }));
       }
     } catch (error) {
+      playError();
       set({
         errorBanner:
           error instanceof Error ? error.message : 'No se pudo promulgar el ukaz.',
@@ -543,6 +570,8 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
     abortActiveTurn();
     const controller = new AbortController();
     activeTurnController = controller;
+
+    playTurnStart();
 
     set({
       isRunningTurn: true,
@@ -570,7 +599,7 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
           break;
         }
         case 'agent_decision': {
-          playTypewriterTick();
+          playAgentType();
           const decisionResult = event.data;
           set((state) => ({
             thinkingAgents: state.thinkingAgents.filter(
@@ -586,8 +615,29 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
           break;
         }
         case 'turn_resolved': {
-          playTurnBell();
           const { turn, timeline } = event.data;
+          const events = turn.events ?? [];
+          const hasBetrayal = events.some(
+            (ev) =>
+              ev.revealed_secret ||
+              ev.action_type === 'robar' ||
+              ev.action_type === 'delatar',
+          );
+          const altruismCount = events.filter(
+            (ev) => ev.action_type === 'compartir' || ev.action_type === 'prestar',
+          ).length;
+          const actionCount = events.filter((ev) => ev.action_type !== null).length;
+
+          playTurnComplete();
+          if (hasBetrayal) {
+            window.setTimeout(() => playEventBetrayal(), 170);
+          } else if (
+            altruismCount > 0 &&
+            (altruismCount >= 2 || altruismCount * 2 >= Math.max(1, actionCount))
+          ) {
+            window.setTimeout(() => playEventAltruism(), 170);
+          }
+
           set((state) => {
             const current = state.activeTimeline;
             if (!current || current.id !== timeline.id) {
@@ -620,6 +670,7 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
           break;
         }
         case 'turn_error': {
+          playError();
           set({
             errorBanner: event.data.message || 'Error al ejecutar el turno.',
             isRunningTurn: false,
@@ -652,6 +703,7 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
       if (error instanceof DOMException && error.name === 'AbortError') {
         return;
       }
+      playError();
       set({
         isRunningTurn: false,
         thinkingAgents: [],
@@ -682,9 +734,10 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
         .replace(/[^a-z0-9]+/gi, '-')
         .replace(/^-+|-+$/g, '');
       triggerMarkdownDownload(`vistula-ledger-${safeSlug || id}.md`, markdown);
-      playPaperRustle();
+      playPaperFlip();
       return markdown;
     } catch (error) {
+      playError();
       set({
         errorBanner:
           error instanceof Error ? error.message : 'No se pudo exportar el expediente.',
@@ -698,7 +751,7 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
     setMuted(nextMuted);
     set({ muted: nextMuted });
     if (!nextMuted) {
-      playPaperRustle();
+      playPaperFlip();
     }
   },
 
@@ -722,7 +775,7 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
   },
 
   setActiveView: (view: ActiveView) => {
-    playPaperRustle();
+    playPaperFlip();
     set((state) => ({
       activeView: view,
       activeDrawer: view === 'gallery' ? 'none' : state.activeDrawer,
@@ -731,7 +784,7 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
   },
 
   setActiveStageTab: (tab: StageTab) => {
-    playPaperRustle();
+    playPaperFlip();
     set((state) => ({
       activeStageTab: tab,
       activeDrawer:
@@ -740,8 +793,8 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
   },
 
   setActiveDrawer: (drawer: DrawerKind) => {
-    if (drawer !== 'none') {
-      playPaperRustle();
+    if (drawer !== get().activeDrawer) {
+      playDrawerToggle();
     }
     set({ activeDrawer: drawer });
   },
@@ -749,19 +802,20 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
   toggleDrawer: (drawer: Exclude<DrawerKind, 'none'>) => {
     const current = get().activeDrawer;
     const next: DrawerKind = current === drawer ? 'none' : drawer;
-    if (next !== 'none') {
-      playPaperRustle();
-    }
+    playDrawerToggle();
     set({ activeDrawer: next });
   },
 
   closeDrawer: () => {
+    if (get().activeDrawer !== 'none') {
+      playDrawerToggle();
+    }
     set({ activeDrawer: 'none' });
   },
 
   setSelectedDistrict: (districtId: DistrictId | null, openInspector: boolean = false) => {
     if (districtId) {
-      playPaperRustle();
+      playDistrictSelect();
     }
     set((state) => ({
       selectedDistrictId: districtId,
@@ -777,7 +831,7 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
     openInspector: boolean = false,
   ) => {
     if (characterId) {
-      playPaperRustle();
+      playDistrictSelect();
     }
     set((state) => ({
       selectedCharacterId: characterId,
@@ -788,7 +842,7 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
   },
 
   openTutorial: (startStep: number = 0) => {
-    playPaperRustle();
+    playPaperFlip();
     set({
       tutorialOpen: true,
       tutorialStep: Math.max(0, Math.min(5, startStep)),
@@ -797,10 +851,12 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
   },
 
   setTutorialStep: (step: number) => {
+    playPaperFlip();
     set({ tutorialStep: Math.max(0, Math.min(5, step)) });
   },
 
   nextTutorialStep: () => {
+    playPaperFlip();
     const current = get().tutorialStep;
     if (current >= 5) {
       writeTutorialSeen(true);
@@ -811,6 +867,7 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
   },
 
   prevTutorialStep: () => {
+    playPaperFlip();
     set((state) => ({ tutorialStep: Math.max(0, state.tutorialStep - 1) }));
   },
 
@@ -827,7 +884,7 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
 
   setInspectedCharacter: (characterId: string | null) => {
     if (characterId) {
-      playPaperRustle();
+      playDistrictSelect();
     }
     set({ inspectedCharacterId: characterId });
   },
@@ -840,3 +897,9 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
     set({ errorBanner: null });
   },
 }));
+
+subscribeAudio((audioSettings) => {
+  if (useLedgerStore.getState().muted !== audioSettings.muted) {
+    useLedgerStore.setState({ muted: audioSettings.muted });
+  }
+});

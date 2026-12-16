@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -18,7 +18,7 @@ import {
   X,
 } from 'lucide-react';
 
-import { playTypewriterTick } from '../../lib/audio';
+import { playUiClick } from '../../lib/audio';
 import { cn } from '../../lib/cn';
 import { useLedgerStore } from '../../store/useLedgerStore';
 import type { ActionType, CharacterDef, DistrictDef } from '../../types/api';
@@ -59,22 +59,12 @@ export function ChronicleFeed({ expanded = false, onToggleExpand }: ChronicleFee
   const isRunningTurn = useLedgerStore((s) => s.isRunningTurn);
   const thinkingAgents = useLedgerStore((s) => s.thinkingAgents);
   const liveDecisions = useLedgerStore((s) => s.liveDecisions);
-  const muted = useLedgerStore((s) => s.muted);
   const runNextTurn = useLedgerStore((s) => s.runNextTurn);
   const setInspectedCharacter = useLedgerStore((s) => s.setInspectedCharacter);
 
   const [turnFilter, setTurnFilter] = useState<string>('all');
   const [characterFilter, setCharacterFilter] = useState<string>('all');
   const [actionFilter, setActionFilter] = useState<string>('all');
-
-  const prevLiveCountRef = useRef<number>(0);
-
-  useEffect(() => {
-    if (liveDecisions.length > prevLiveCountRef.current && !muted) {
-      playTypewriterTick();
-    }
-    prevLiveCountRef.current = liveDecisions.length;
-  }, [liveDecisions.length, muted]);
 
   const charById = useMemo(() => {
     const map = new Map<string, CharacterDef>();
@@ -159,6 +149,7 @@ export function ChronicleFeed({ expanded = false, onToggleExpand }: ChronicleFee
               type="button"
               disabled={isRunningTurn || !activeTimeline}
               onClick={() => {
+                playUiClick();
                 void runNextTurn();
               }}
               className={cn(

@@ -30,6 +30,10 @@ if not exist "frontend\dist\index.html" (
     echo [1/5] Frontend compilado detectado.
 )
 
+set "OLLAMA_NUM_PARALLEL=2"
+set "OLLAMA_KEEP_ALIVE=15m"
+set "OLLAMA_HOST=127.0.0.1:11434"
+
 echo [2/5] Verificando servicio Ollama en el puerto 11434...
 call :probe_url "http://127.0.0.1:11434/api/tags" 2
 if not errorlevel 1 (
@@ -63,11 +67,11 @@ if not errorlevel 1 (
     goto :after_ollama
 )
 set /a OLLAMA_TRIES+=1
-if %OLLAMA_TRIES% GEQ 40 (
+if %OLLAMA_TRIES% GEQ 30 (
     echo       [AVISO] Ollama tardo en responder; la aplicacion continuara con respaldo determinista si es necesario.
     goto :after_ollama
 )
-ping -n 2 127.0.0.1 >nul 2>&1
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Sleep -Milliseconds 500" >nul 2>&1
 goto :wait_ollama_loop
 
 :after_ollama

@@ -3,11 +3,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import time
 from collections.abc import Awaitable, Callable
 from enum import Enum
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 from pydantic import BaseModel, Field, ValidationError, create_model
@@ -48,6 +50,52 @@ DISTRICT_VALUES: tuple[str, ...] = (
 
 _PARAM_SIZE_RE = re.compile(r"(?:^|[^a-zA-Z0-9])(\d+(?:\.\d+)?)\s*[bB](?:$|[^a-zA-Z])")
 _CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434"
+
+
+def normalize_ollama_base_url(base_url: str | None = None) -> str:
+    """Normaliza la URL de Ollama a IPv4 (127.0.0.1) para evitar resolución IPv6 ::1 en Windows."""
+    raw = (base_url if base_url is not None else os.getenv("OLLAMA_HOST", "")).strip()
+    if not raw:
+        return DEFAULT_OLLAMA_BASE_URL
+
+    if "://" not in raw:
+        raw = f"http://{raw}"
+
+    try:
+        parsed = urlsplit(raw)
+        port = parsed.port
+    except ValueError:
+        return DEFAULT_OLLAMA_BASE_URL
+
+    scheme = parsed.scheme or "http"
+    host = (parsed.hostname or "").strip()
+    if not host or host.lower() in {"localhost", "::1", "0.0.0.0"}:
+        host = "127.0.0.1"
+
+    formatted_host = f"[{host}]" if ":" in host else host
+    if port is not None:
+        netloc = f"{formatted_host}:{port}"
+    elif host == "127.0.0.1":
+        netloc = f"{formatted_host}:11434"
+    else:
+        netloc = formatted_host
+
+    path = parsed.path.rstrip("/")
+    return urlunsplit((scheme, netloc, path, "", ""))
+
+
+def _model_sort_key(model: OllamaModelInfo) -> tuple[int, str, str]:
+    lowered = model.name.lower()
+    if lowered == "qwen2.5:7b":
+        return (0, lowered, model.name)
+    if lowered.startswith("qwen2.5:7b"):
+        return (1, lowered, model.name)
+    if lowered == "qwen3:8b":
+        return (2, lowered, model.name)
+    if lowered.startswith("qwen3:8b"):
+        return (3, lowered, model.name)
+    return (4, lowered, model.name)
 
 
 def _extract_max_billions(text: str) -> float:
@@ -166,26 +214,44 @@ def _parse_and_validate_decision(
 class OllamaClient:
     """Cliente asíncrono persistente para deliberación estructurada con Ollama."""
 
-    def __init__(self, base_url: str = "http://127.0.0.1:11434") -> None:
-        self.base_url = base_url
+    def __init__(self, base_url: str | None = None) -> None:
+        self.base_url = normalize_ollama_base_url(base_url)
+        parsed_host = (urlsplit(self.base_url).hostname or "").lower()
         self._client = httpx.AsyncClient(
-            base_url=base_url,
+            base_url=self.base_url,
             timeout=httpx.Timeout(120.0, connect=4.0),
+            trust_env=parsed_host not in {"127.0.0.1", "localhost"},
         )
         self._think_unsupported = False
+        self._status_cache_ttl = 2.5
+        self._cached_online = False
+        self._cached_models: list[OllamaModelInfo] = []
+        self._cached_at = 0.0
 
     async def close(self) -> None:
         await self._client.aclose()
 
+    def _update_status_cache(self, online: bool, models: list[OllamaModelInfo]) -> None:
+        if online:
+            self._cached_online = True
+            self._cached_models = list(models)
+            self._cached_at = time.monotonic()
+        else:
+            self._cached_online = False
+            self._cached_models = []
+            self._cached_at = 0.0
+
     def _parse_models_payload(self, payload: Any) -> list[OllamaModelInfo]:
         raw_models = payload.get("models") or [] if isinstance(payload, dict) else []
         models: list[OllamaModelInfo] = []
+        seen_names: set[str] = set()
         for item in raw_models:
             if not isinstance(item, dict):
                 continue
             name = str(item.get("name") or item.get("model") or "").strip()
-            if not name:
+            if not name or name in seen_names:
                 continue
+            seen_names.add(name)
             size_bytes = float(item.get("size") or 0)
             size_gb = round(size_bytes / (1024**3), 2)
             details = item.get("details") or {}
@@ -202,41 +268,59 @@ class OllamaClient:
                     is_heavy=is_heavy_model(name, parameter_size),
                 )
             )
+        models.sort(key=_model_sort_key)
         return models
 
     async def probe_status(self) -> tuple[bool, list[OllamaModelInfo]]:
-        """Consulta única y rápida a /api/tags para /api/health (<= 1.8 s)."""
+        """Consulta /api/tags para /api/health con caché breve (~2.5 s) solo cuando online=True."""
+        now = time.monotonic()
+        if self._cached_online and (now - self._cached_at) < self._status_cache_ttl:
+            return True, list(self._cached_models)
+
         try:
             resp = await self._client.get(
                 "/api/tags",
-                timeout=httpx.Timeout(1.8, connect=1.0),
+                timeout=httpx.Timeout(3.5, connect=1.5),
             )
             if resp.status_code != 200:
+                self._update_status_cache(False, [])
                 return False, []
-            return True, self._parse_models_payload(resp.json())
+            models = self._parse_models_payload(resp.json())
+            self._update_status_cache(True, models)
+            return True, list(models)
         except (httpx.HTTPError, ValueError, Exception):
+            self._update_status_cache(False, [])
             return False, []
 
     async def is_online(self) -> bool:
         try:
             resp = await self._client.get(
                 "/api/tags",
-                timeout=httpx.Timeout(1.5, connect=1.0),
+                timeout=httpx.Timeout(3.0, connect=1.5),
             )
-            return resp.status_code == 200
+            if resp.status_code == 200:
+                return True
+            self._update_status_cache(False, [])
+            return False
         except (httpx.HTTPError, Exception):
+            self._update_status_cache(False, [])
             return False
 
     async def list_models(self) -> list[OllamaModelInfo]:
+        """Consulta en vivo /api/tags y sincroniza la caché si Ollama responde 200."""
         try:
             resp = await self._client.get(
                 "/api/tags",
-                timeout=httpx.Timeout(2.0, connect=1.2),
+                timeout=httpx.Timeout(5.0, connect=2.0),
             )
             if resp.status_code != 200:
+                self._update_status_cache(False, [])
                 return []
-            return self._parse_models_payload(resp.json())
+            models = self._parse_models_payload(resp.json())
+            self._update_status_cache(True, models)
+            return list(models)
         except (httpx.HTTPError, ValueError, Exception):
+            self._update_status_cache(False, [])
             return []
 
     async def _post_chat(self, payload: dict[str, Any]) -> dict[str, Any]:

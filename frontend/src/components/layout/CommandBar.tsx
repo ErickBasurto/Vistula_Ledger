@@ -8,6 +8,7 @@ import {
   Stamp,
 } from 'lucide-react';
 
+import { playUiClick } from '../../lib/audio';
 import { cn } from '../../lib/cn';
 import { useLedgerStore } from '../../store/useLedgerStore';
 
@@ -110,7 +111,10 @@ export function CommandBar() {
         <div data-tour="advance-turn" className="shrink-0">
           <button
             type="button"
-            onClick={() => void runNextTurn()}
+            onClick={() => {
+              playUiClick();
+              void runNextTurn();
+            }}
             disabled={isRunningTurn}
             title={
               isRunningTurn
