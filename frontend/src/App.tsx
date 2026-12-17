@@ -7,13 +7,17 @@ import {
   Map as MapIcon,
   Network,
   Power,
+  ScrollText,
   X,
 } from 'lucide-react';
 
 import { TimelineArchive } from './components/analytics/TimelineArchive';
 import { CastGallery } from './components/cast/CastGallery';
 import { CharacterDossierModal } from './components/cast/CharacterDossierModal';
+import { CensusDrawer } from './components/census/CensusDrawer';
+import { ChangelogModal } from './components/changelog/ChangelogModal';
 import { ChronicleFeed } from './components/chronicle/ChronicleFeed';
+import { TurnDispatch } from './components/dispatch/TurnDispatch';
 import { SocialGraph } from './components/graph/SocialGraph';
 import { InspectorDrawer } from './components/inspector/InspectorDrawer';
 import { CommandBar } from './components/layout/CommandBar';
@@ -54,6 +58,7 @@ export function App() {
   const activeStageTab = useLedgerStore((s) => s.activeStageTab);
   const activeDrawer = useLedgerStore((s) => s.activeDrawer);
   const inspectedCharacterId = useLedgerStore((s) => s.inspectedCharacterId);
+  const changelogOpen = useLedgerStore((s) => s.changelogOpen);
   const tutorialOpen = useLedgerStore((s) => s.tutorialOpen);
   const errorBanner = useLedgerStore((s) => s.errorBanner);
   const shutdownState = useLedgerStore((s) => s.shutdownState);
@@ -62,6 +67,7 @@ export function App() {
   const toggleDrawer = useLedgerStore((s) => s.toggleDrawer);
   const closeDrawer = useLedgerStore((s) => s.closeDrawer);
   const closeTutorial = useLedgerStore((s) => s.closeTutorial);
+  const openChangelog = useLedgerStore((s) => s.openChangelog);
   const clearError = useLedgerStore((s) => s.clearError);
   const cancelShutdown = useLedgerStore((s) => s.cancelShutdown);
   const confirmShutdown = useLedgerStore((s) => s.confirmShutdown);
@@ -82,7 +88,7 @@ export function App() {
     chronicleState.timelineId === currentTimelineId &&
     chronicleState.expanded;
 
-  // Global keyboard shortcuts in workspace: U, C, I, R, Escape
+  // Global keyboard shortcuts in workspace: U, C, P, I, R, Escape
   useEffect(() => {
     if (!showWorkspace) return;
 
@@ -91,7 +97,7 @@ export function App() {
       if (isEditableElement(document.activeElement) || isEditableElement(event.target)) {
         return;
       }
-      if (shutdownState !== 'idle' || inspectedCharacterId !== null) {
+      if (shutdownState !== 'idle' || inspectedCharacterId !== null || changelogOpen) {
         return;
       }
 
@@ -118,6 +124,9 @@ export function App() {
       } else if (key === 'c') {
         event.preventDefault();
         toggleDrawer('chronicle');
+      } else if (key === 'p') {
+        event.preventDefault();
+        toggleDrawer('census');
       } else if (key === 'i') {
         event.preventDefault();
         toggleDrawer('inspector');
@@ -133,6 +142,7 @@ export function App() {
     showWorkspace,
     shutdownState,
     inspectedCharacterId,
+    changelogOpen,
     tutorialOpen,
     activeDrawer,
     toggleDrawer,
@@ -234,9 +244,21 @@ export function App() {
                 })}
               </nav>
 
-              <p className="hidden truncate font-mono text-[10px] tracking-wide text-[#b6a78d]/60 lg:block">
-                Erick Basurto Valdivieso · Google Antigravity (v2.10.0) powered by Gemini 4 Neon
-              </p>
+              <button
+                type="button"
+                data-tour="version-badge"
+                onClick={openChangelog}
+                title="Abrir registro de cambios y notas de versión"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-sm border border-[#b6a78d]/20 bg-[#151311]/90 px-2.5 py-1 font-mono text-[11px] tracking-wide text-[#b6a78d] transition hover:border-[#c99348]/55 hover:text-[#c99348]"
+              >
+                <ScrollText className="h-3 w-3 shrink-0 text-[#c99348]" />
+                <span>Vistula Ledger · v{__APP_VERSION__}</span>
+              </button>
+            </div>
+
+            {/* Boletín de síntesis del turno */}
+            <div data-tour="turn-dispatch" className="shrink-0">
+              <TurnDispatch />
             </div>
 
             {/* Escenario central 100% ancho y alto + Drawers exclusivos */}
@@ -327,6 +349,24 @@ export function App() {
                       </motion.aside>
                     )}
 
+                    {activeDrawer === 'census' && (
+                      <motion.aside
+                        key="drawer-census"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label="Censo rápido de habitantes"
+                        initial={{ x: '100%' }}
+                        animate={{ x: 0 }}
+                        exit={{ x: '100%' }}
+                        transition={{ duration: 0.2, ease: 'easeOut' }}
+                        className="absolute bottom-0 right-0 top-0 flex h-full w-[min(880px,95vw)] flex-col border-l border-[#b6a78d]/25 bg-[#12100e]/98 shadow-[-20px_0_50px_rgba(0,0,0,0.85)]"
+                      >
+                        <div className="min-h-0 flex-1 overflow-hidden">
+                          <CensusDrawer />
+                        </div>
+                      </motion.aside>
+                    )}
+
                     {activeDrawer === 'inspector' && (
                       <motion.aside
                         key="drawer-inspector"
@@ -375,6 +415,8 @@ export function App() {
       {showWorkspace && <GuidedTutorial />}
 
       <CharacterDossierModal />
+
+      <ChangelogModal />
 
       {/* Modal discreto de confirmación de cierre */}
       {shutdownState === 'confirming' && (

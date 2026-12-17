@@ -1,4 +1,14 @@
-export type MusicStyle = 'nocturne' | 'chiptune' | 'archive' | 'off';
+export type MusicStyle =
+  | 'classical_cycle'
+  | 'nocturne'
+  | 'barcarolle'
+  | 'chiptune'
+  | 'archive'
+  | 'off';
+
+export type ClassicalTrackId = 'nocturne' | 'barcarolle';
+
+export type ActiveTrackId = 'nocturne' | 'barcarolle' | 'chiptune' | 'archive' | null;
 
 export interface AudioSettings {
   muted: boolean;
@@ -7,27 +17,35 @@ export interface AudioSettings {
   musicVolume: number;
   musicStyle: MusicStyle;
   musicPlaying: boolean;
+  autoRotateClassical: boolean;
+  activeTrackId: ActiveTrackId;
+  activeTrackLabel: string;
 }
 
 const STORAGE_KEY = 'vistula_ledger_audio_v2';
 const LEGACY_MUTE_KEY = 'vistula_ledger_muted';
-const CROSSFADE_SEC = 0.45;
+const MANUAL_CROSSFADE_SEC = 0.6;
+const SKIP_CLASSICAL_CROSSFADE_SEC = 2.8;
+const AUTO_ROTATE_CROSSFADE_SEC = 5.0;
+const AUTO_ROTATE_INTERVAL_MS = 210_000; // ~3.5 minutes
 
-const DEFAULT_SETTINGS: AudioSettings = {
-  muted: false,
-  masterVolume: 0.75,
-  sfxVolume: 0.85,
-  musicVolume: 0.45,
-  musicStyle: 'nocturne',
-  musicPlaying: true,
+const TRACK_LABELS: Record<Exclude<ActiveTrackId, null>, string> = {
+  nocturne: 'Nocturno de Cámara',
+  barcarolle: 'Barcarola de Medianoche',
+  chiptune: 'Crónica de 8-Bits',
+  archive: 'Archivo de Medianoche',
 };
 
 const VALID_STYLES: ReadonlySet<MusicStyle> = new Set([
+  'classical_cycle',
   'nocturne',
+  'barcarolle',
   'chiptune',
   'archive',
   'off',
 ]);
+
+let currentClassicalTrack: ClassicalTrackId = 'nocturne';
 
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -38,6 +56,39 @@ function isMusicStyle(value: unknown): value is MusicStyle {
   return typeof value === 'string' && VALID_STYLES.has(value as MusicStyle);
 }
 
+function resolveActiveTrack(
+  musicStyle: MusicStyle,
+  musicPlaying: boolean,
+  muted: boolean,
+  classicalTrack: ClassicalTrackId,
+): { activeTrackId: ActiveTrackId; activeTrackLabel: string } {
+  if (musicStyle === 'off' || !musicPlaying || muted) {
+    return { activeTrackId: null, activeTrackLabel: 'En silencio' };
+  }
+  const trackId: Exclude<ActiveTrackId, null> =
+    musicStyle === 'classical_cycle' ? classicalTrack : musicStyle;
+  return {
+    activeTrackId: trackId,
+    activeTrackLabel: TRACK_LABELS[trackId],
+  };
+}
+
+function buildDefaultSettings(): AudioSettings {
+  const active = resolveActiveTrack('classical_cycle', true, false, currentClassicalTrack);
+  return {
+    muted: false,
+    masterVolume: 0.75,
+    sfxVolume: 0.85,
+    musicVolume: 0.45,
+    musicStyle: 'classical_cycle',
+    musicPlaying: true,
+    autoRotateClassical: true,
+    ...active,
+  };
+}
+
+const DEFAULT_SETTINGS: AudioSettings = buildDefaultSettings();
+
 function loadInitialSettings(): AudioSettings {
   if (typeof window === 'undefined') {
     return { ...DEFAULT_SETTINGS };
@@ -45,9 +96,34 @@ function loadInitialSettings(): AudioSettings {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as Partial<Record<keyof AudioSettings, unknown>>;
+      const parsed = JSON.parse(raw) as Partial<Record<string, unknown>>;
+      const muted =
+        typeof parsed.muted === 'boolean' ? parsed.muted : DEFAULT_SETTINGS.muted;
+      const musicStyle = isMusicStyle(parsed.musicStyle)
+        ? parsed.musicStyle
+        : DEFAULT_SETTINGS.musicStyle;
+      const musicPlaying =
+        typeof parsed.musicPlaying === 'boolean'
+          ? parsed.musicPlaying
+          : DEFAULT_SETTINGS.musicPlaying;
+      const autoRotateClassical =
+        typeof parsed.autoRotateClassical === 'boolean'
+          ? parsed.autoRotateClassical
+          : true;
+
+      if (musicStyle === 'nocturne' || musicStyle === 'barcarolle') {
+        currentClassicalTrack = musicStyle;
+      }
+
+      const active = resolveActiveTrack(
+        musicStyle,
+        musicPlaying,
+        muted,
+        currentClassicalTrack,
+      );
+
       return {
-        muted: typeof parsed.muted === 'boolean' ? parsed.muted : DEFAULT_SETTINGS.muted,
+        muted,
         masterVolume:
           typeof parsed.masterVolume === 'number'
             ? clamp01(parsed.masterVolume)
@@ -60,19 +136,22 @@ function loadInitialSettings(): AudioSettings {
           typeof parsed.musicVolume === 'number'
             ? clamp01(parsed.musicVolume)
             : DEFAULT_SETTINGS.musicVolume,
-        musicStyle: isMusicStyle(parsed.musicStyle)
-          ? parsed.musicStyle
-          : DEFAULT_SETTINGS.musicStyle,
-        musicPlaying:
-          typeof parsed.musicPlaying === 'boolean'
-            ? parsed.musicPlaying
-            : DEFAULT_SETTINGS.musicPlaying,
+        musicStyle,
+        musicPlaying,
+        autoRotateClassical,
+        ...active,
       };
     }
 
     const legacyMuted = window.localStorage.getItem(LEGACY_MUTE_KEY);
     if (legacyMuted === 'true') {
-      return { ...DEFAULT_SETTINGS, muted: true };
+      const active = resolveActiveTrack(
+        DEFAULT_SETTINGS.musicStyle,
+        DEFAULT_SETTINGS.musicPlaying,
+        true,
+        currentClassicalTrack,
+      );
+      return { ...DEFAULT_SETTINGS, muted: true, ...active };
     }
   } catch {
     // Ignore storage restrictions
@@ -86,17 +165,56 @@ const subscribers = new Set<(next: AudioSettings) => void>();
 function persistSettings(next: AudioSettings): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    const toPersist = {
+      muted: next.muted,
+      masterVolume: next.masterVolume,
+      sfxVolume: next.sfxVolume,
+      musicVolume: next.musicVolume,
+      musicStyle: next.musicStyle,
+      musicPlaying: next.musicPlaying,
+      autoRotateClassical: next.autoRotateClassical,
+    };
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(toPersist));
     window.localStorage.setItem(LEGACY_MUTE_KEY, String(next.muted));
   } catch {
     // Ignore storage restrictions
   }
 }
 
-function updateSettings(patch: Partial<AudioSettings>): void {
+interface UpdateSettingsOptions {
+  fadeSec?: number;
+  resetRotationTimer?: boolean;
+}
+
+function updateSettings(
+  patch: Partial<
+    Pick<
+      AudioSettings,
+      | 'muted'
+      | 'masterVolume'
+      | 'sfxVolume'
+      | 'musicVolume'
+      | 'musicStyle'
+      | 'musicPlaying'
+      | 'autoRotateClassical'
+    >
+  >,
+  options: UpdateSettingsOptions = {},
+): void {
+  const mergedStyle = patch.musicStyle ?? settings.musicStyle;
+  const mergedPlaying = patch.musicPlaying ?? settings.musicPlaying;
+  const mergedMuted = patch.muted ?? settings.muted;
+  const active = resolveActiveTrack(
+    mergedStyle,
+    mergedPlaying,
+    mergedMuted,
+    currentClassicalTrack,
+  );
+
   const next: AudioSettings = Object.freeze({
     ...settings,
     ...patch,
+    ...active,
   });
 
   if (
@@ -105,7 +223,10 @@ function updateSettings(patch: Partial<AudioSettings>): void {
     next.sfxVolume === settings.sfxVolume &&
     next.musicVolume === settings.musicVolume &&
     next.musicStyle === settings.musicStyle &&
-    next.musicPlaying === settings.musicPlaying
+    next.musicPlaying === settings.musicPlaying &&
+    next.autoRotateClassical === settings.autoRotateClassical &&
+    next.activeTrackId === settings.activeTrackId &&
+    next.activeTrackLabel === settings.activeTrackLabel
   ) {
     return;
   }
@@ -113,7 +234,7 @@ function updateSettings(patch: Partial<AudioSettings>): void {
   settings = next;
   persistSettings(next);
   applyBusGains();
-  syncMusicEngine();
+  syncMusicEngine(options.fadeSec ?? MANUAL_CROSSFADE_SEC, options.resetRotationTimer);
 
   for (const listener of subscribers) {
     try {
@@ -125,13 +246,16 @@ function updateSettings(patch: Partial<AudioSettings>): void {
 }
 
 // ============================================================================
-// Web Audio Master Graph: [sfxGain, musicGain] -> masterGain -> compressor -> dest
+// Web Audio Master Graph:
+//   [sfxGain, (trackGainA, trackGainB -> musicGain)] -> masterGain -> compressor -> dest
 // ============================================================================
 
 interface AudioGraph {
   ctx: AudioContext;
   sfxGain: GainNode;
   musicGain: GainNode;
+  trackGainA: GainNode;
+  trackGainB: GainNode;
   masterGain: GainNode;
   compressor: DynamicsCompressorNode;
 }
@@ -169,6 +293,8 @@ function ensureAudioGraph(): AudioGraph | null {
     const ctx = new AudioCtx();
     const sfxGain = ctx.createGain();
     const musicGain = ctx.createGain();
+    const trackGainA = ctx.createGain();
+    const trackGainB = ctx.createGain();
     const masterGain = ctx.createGain();
     const compressor = ctx.createDynamicsCompressor();
 
@@ -180,14 +306,26 @@ function ensureAudioGraph(): AudioGraph | null {
 
     sfxGain.gain.setValueAtTime(computeSfxGainValue(), ctx.currentTime);
     musicGain.gain.setValueAtTime(computeMusicGainValue(), ctx.currentTime);
+    trackGainA.gain.setValueAtTime(0, ctx.currentTime);
+    trackGainB.gain.setValueAtTime(0, ctx.currentTime);
     masterGain.gain.setValueAtTime(computeMasterGainValue(), ctx.currentTime);
 
+    trackGainA.connect(musicGain);
+    trackGainB.connect(musicGain);
     sfxGain.connect(masterGain);
     musicGain.connect(masterGain);
     masterGain.connect(compressor);
     compressor.connect(ctx.destination);
 
-    graph = { ctx, sfxGain, musicGain, masterGain, compressor };
+    graph = {
+      ctx,
+      sfxGain,
+      musicGain,
+      trackGainA,
+      trackGainB,
+      masterGain,
+      compressor,
+    };
     return graph;
   } catch {
     return null;
@@ -321,59 +459,101 @@ function getReadySfxGraph(): AudioGraph | null {
 }
 
 // ============================================================================
-// Procedural Music Engine (3 Styles + Off, ~450ms Crossfade, Zero Leaks)
+// Procedural Music Engine (Dual-Bus Crossfade, Auto Classical Cycle, Zero Leaks)
 // ============================================================================
 
+type TrackBusSlot = 'A' | 'B';
+
 interface ActiveMusicLayer {
-  style: Exclude<MusicStyle, 'off'>;
-  layerGain: GainNode;
+  slot: TrackBusSlot;
+  trackId: Exclude<ActiveTrackId, null>;
+  busGain: GainNode;
   stopSequencing: () => void;
   dispose: () => void;
 }
 
+const slotLayers: Record<TrackBusSlot, ActiveMusicLayer | null> = {
+  A: null,
+  B: null,
+};
+const slotCleanupTimers: Record<TrackBusSlot, number | null> = {
+  A: null,
+  B: null,
+};
+
+let activeSlot: TrackBusSlot = 'A';
 let activeMusicLayer: ActiveMusicLayer | null = null;
-const fadingOutLayers = new Set<ActiveMusicLayer>();
+let rotationTimerId: number | null = null;
+
+function clearSlotCleanupTimer(slot: TrackBusSlot): void {
+  const timerId = slotCleanupTimers[slot];
+  if (timerId !== null) {
+    window.clearTimeout(timerId);
+    slotCleanupTimers[slot] = null;
+  }
+}
+
+function disposeSlotImmediately(slot: TrackBusSlot): void {
+  clearSlotCleanupTimer(slot);
+  const existing = slotLayers[slot];
+  if (existing) {
+    slotLayers[slot] = null;
+    existing.stopSequencing();
+    existing.dispose();
+  }
+}
 
 function fadeOutAndDisposeLayer(layer: ActiveMusicLayer, fadeSec: number): void {
-  layer.stopSequencing();
-  fadingOutLayers.add(layer);
+  const { slot, busGain } = layer;
+  clearSlotCleanupTimer(slot);
 
   const g = graph;
   if (!g) {
+    layer.stopSequencing();
     layer.dispose();
-    fadingOutLayers.delete(layer);
+    if (slotLayers[slot] === layer) {
+      slotLayers[slot] = null;
+    }
     return;
   }
 
   try {
     const now = g.ctx.currentTime;
-    const currentGain = Math.max(0.0001, layer.layerGain.gain.value);
-    layer.layerGain.gain.cancelScheduledValues(now);
-    layer.layerGain.gain.setValueAtTime(currentGain, now);
-    layer.layerGain.gain.linearRampToValueAtTime(0.0001, now + fadeSec);
+    const currentGain = Math.max(0.0001, busGain.gain.value);
+    busGain.gain.cancelScheduledValues(now);
+    busGain.gain.setValueAtTime(currentGain, now);
+    busGain.gain.linearRampToValueAtTime(0.0001, now + fadeSec);
   } catch {
     // Ignore gain ramp errors
   }
 
-  window.setTimeout(() => {
+  // Keep outgoing sequencer running while busGain ramps down, then stop & dispose
+  slotCleanupTimers[slot] = window.setTimeout(() => {
+    slotCleanupTimers[slot] = null;
+    layer.stopSequencing();
     layer.dispose();
-    fadingOutLayers.delete(layer);
-  }, Math.ceil(fadeSec * 1000) + 60);
+    if (slotLayers[slot] === layer) {
+      slotLayers[slot] = null;
+    }
+  }, Math.ceil(fadeSec * 1000) + 80);
 }
 
 function midiToFreq(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
 }
 
-// ---- Style 1: Nocturno de Cámara (Felt Piano + Filtered Cello Pad in D minor) ----
-function createNocturneLayer(g: AudioGraph, fadeInSec: number): ActiveMusicLayer {
-  const { ctx, musicGain } = g;
+// ---- Style 1: Nocturno de Cámara (Felt Piano + Filtered Cello Pad in D minor, 4/4) ----
+function createNocturneLayer(
+  g: AudioGraph,
+  slot: TrackBusSlot,
+  busGain: GainNode,
+): ActiveMusicLayer {
+  const { ctx } = g;
   const now = ctx.currentTime;
 
   const layerGain = ctx.createGain();
-  layerGain.gain.setValueAtTime(0.0001, now);
-  layerGain.gain.linearRampToValueAtTime(1, now + fadeInSec);
-  layerGain.connect(musicGain);
+  layerGain.gain.setValueAtTime(1, now);
+  layerGain.connect(busGain);
 
   // Subtle room echo bus for felt piano
   const dryBus = ctx.createGain();
@@ -400,27 +580,78 @@ function createNocturneLayer(g: AudioGraph, fadeInSec: number): ActiveMusicLayer
   const bars: ReadonlyArray<{
     celloMidi: number;
     arp: readonly number[];
+    altArpSixth?: number;
     melody: ReadonlyArray<number | null>;
+    altMelody: ReadonlyArray<number | null>;
   }> = [
     // Bar 0: Dm
-    { celloMidi: 38, arp: [50, 57, 62, 57, 50, 57, 65, 57], melody: [69, null, 72, null, 70, 69, 65, null] },
+    {
+      celloMidi: 38,
+      arp: [50, 57, 62, 57, 50, 57, 65, 57],
+      altArpSixth: 69,
+      melody: [69, null, 72, null, 70, 69, 65, null],
+      altMelody: [69, null, 74, null, 72, 70, 69, null],
+    },
     // Bar 1: Bb
-    { celloMidi: 34, arp: [46, 53, 58, 53, 46, 53, 62, 53], melody: [67, null, 69, null, 70, null, 65, null] },
+    {
+      celloMidi: 34,
+      arp: [46, 53, 58, 53, 46, 53, 62, 53],
+      altArpSixth: 65,
+      melody: [67, null, 69, null, 70, null, 65, null],
+      altMelody: [67, 69, 70, null, 74, null, 70, 69],
+    },
     // Bar 2: Gm
-    { celloMidi: 31, arp: [43, 50, 55, 50, 43, 50, 58, 50], melody: [67, null, 70, null, 69, 67, 65, null] },
+    {
+      celloMidi: 31,
+      arp: [43, 50, 55, 50, 43, 50, 58, 50],
+      altArpSixth: 62,
+      melody: [67, null, 70, null, 69, 67, 65, null],
+      altMelody: [67, null, 70, 72, 70, 69, 67, null],
+    },
     // Bar 3: A7
-    { celloMidi: 33, arp: [45, 52, 55, 52, 45, 52, 61, 52], melody: [64, null, 67, null, 69, null, 61, null] },
+    {
+      celloMidi: 33,
+      arp: [45, 52, 55, 52, 45, 52, 61, 52],
+      altArpSixth: 64,
+      melody: [64, null, 67, null, 69, null, 61, null],
+      altMelody: [64, null, 67, 69, 70, 69, 64, 61],
+    },
     // Bar 4: Dm
-    { celloMidi: 38, arp: [50, 57, 62, 57, 50, 57, 65, 57], melody: [62, null, 69, null, 74, null, 72, 70] },
+    {
+      celloMidi: 38,
+      arp: [50, 57, 62, 57, 50, 57, 65, 57],
+      altArpSixth: 69,
+      melody: [62, null, 69, null, 74, null, 72, 70],
+      altMelody: [65, null, 69, 72, 74, null, 76, 74],
+    },
     // Bar 5: F
-    { celloMidi: 41, arp: [48, 53, 57, 53, 48, 53, 60, 53], melody: [69, null, 72, null, 77, null, 76, 72] },
+    {
+      celloMidi: 41,
+      arp: [48, 53, 57, 53, 48, 53, 60, 53],
+      altArpSixth: 65,
+      melody: [69, null, 72, null, 77, null, 76, 72],
+      altMelody: [69, 72, 77, null, 76, 74, 72, null],
+    },
     // Bar 6: C
-    { celloMidi: 36, arp: [48, 55, 60, 55, 48, 55, 64, 55], melody: [72, null, 74, null, 72, 70, 67, null] },
+    {
+      celloMidi: 36,
+      arp: [48, 55, 60, 55, 48, 55, 64, 55],
+      altArpSixth: 67,
+      melody: [72, null, 74, null, 72, 70, 67, null],
+      altMelody: [72, null, 76, null, 74, 72, 70, 67],
+    },
     // Bar 7: A7
-    { celloMidi: 33, arp: [45, 52, 57, 52, 45, 52, 61, 55], melody: [69, null, 67, 65, 64, null, 61, null] },
+    {
+      celloMidi: 33,
+      arp: [45, 52, 57, 52, 45, 52, 61, 55],
+      altArpSixth: 64,
+      melody: [69, null, 67, 65, 64, null, 61, null],
+      altMelody: [69, null, 67, null, 65, 64, 61, null],
+    },
   ];
 
   let stepIndex = 0;
+  let phraseIndex = 0;
   let stopped = false;
 
   const playFeltPianoNote = (midi: number, velocity: number, durationSec: number) => {
@@ -459,7 +690,7 @@ function createNocturneLayer(g: AudioGraph, fadeInSec: number): ActiveMusicLayer
     sine.stop(t + durationSec + 0.05);
   };
 
-  const playCelloPad = (midi: number, durationSec: number) => {
+  const playCelloPad = (midi: number, durationSec: number, breathLevel: number) => {
     if (stopped) return;
     const t = ctx.currentTime + 0.015;
     const freq = midiToFreq(midi);
@@ -475,14 +706,14 @@ function createNocturneLayer(g: AudioGraph, fadeInSec: number): ActiveMusicLayer
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
     filter.frequency.setValueAtTime(260, t);
-    filter.frequency.linearRampToValueAtTime(360, t + durationSec * 0.45);
+    filter.frequency.linearRampToValueAtTime(360 + breathLevel * 40, t + durationSec * 0.45);
     filter.frequency.linearRampToValueAtTime(240, t + durationSec);
     filter.Q.setValueAtTime(1.1, t);
 
     const env = ctx.createGain();
     env.gain.setValueAtTime(0.0001, t);
-    env.gain.linearRampToValueAtTime(0.13, t + 0.75);
-    env.gain.setValueAtTime(0.115, t + durationSec - 0.75);
+    env.gain.linearRampToValueAtTime(0.125 + breathLevel * 0.02, t + 0.75);
+    env.gain.setValueAtTime(0.11 + breathLevel * 0.015, t + durationSec - 0.75);
     env.gain.exponentialRampToValueAtTime(0.0001, t + durationSec + 0.15);
 
     const subGain = ctx.createGain();
@@ -508,21 +739,39 @@ function createNocturneLayer(g: AudioGraph, fadeInSec: number): ActiveMusicLayer
       const barIdx = Math.floor(stepIndex / 8) % bars.length;
       const beatInBar = stepIndex % 8;
       const bar = bars[barIdx];
+      const useVariation = phraseIndex % 2 === 1;
+      const useDeepColor = phraseIndex % 4 === 2;
 
       if (beatInBar === 0) {
-        playCelloPad(bar.celloMidi, (stepDurationMs * 8) / 1000);
+        playCelloPad(bar.celloMidi, (stepDurationMs * 8) / 1000, useVariation ? 0.8 : 0.2);
+        // Subtle fifth cello breath on phrase 3 of 4 for warmth
+        if (useDeepColor && barIdx % 2 === 0) {
+          playCelloPad(bar.celloMidi + 7, (stepDurationMs * 8) / 1000, -0.4);
+        }
       }
 
-      const arpNote = bar.arp[beatInBar];
-      const arpVel = beatInBar === 0 ? 0.135 : beatInBar === 4 ? 0.11 : 0.08;
+      const arpNote =
+        useVariation && beatInBar === 6 && bar.altArpSixth !== undefined
+          ? bar.altArpSixth
+          : bar.arp[beatInBar];
+      const humanize = 0.94 + ((stepIndex * 7 + phraseIndex * 3) % 5) * 0.025;
+      const arpVel =
+        (beatInBar === 0 ? 0.135 : beatInBar === 4 ? 0.11 : 0.08) * humanize;
       playFeltPianoNote(arpNote, arpVel, 1.35);
 
-      const melNote = bar.melody[beatInBar];
+      const melSource = useVariation ? bar.altMelody : bar.melody;
+      const melNote = melSource[beatInBar];
       if (melNote !== null) {
-        playFeltPianoNote(melNote, 0.15, 1.85);
+        playFeltPianoNote(melNote, 0.145 * humanize, 1.85);
       }
 
-      stepIndex = (stepIndex + 1) % (bars.length * 8);
+      const nextStep = stepIndex + 1;
+      if (nextStep >= bars.length * 8) {
+        stepIndex = 0;
+        phraseIndex += 1;
+      } else {
+        stepIndex = nextStep;
+      }
     } catch {
       // Ignore step scheduling errors
     }
@@ -532,8 +781,9 @@ function createNocturneLayer(g: AudioGraph, fadeInSec: number): ActiveMusicLayer
   const intervalId = window.setInterval(tick, stepDurationMs);
 
   return {
-    style: 'nocturne',
-    layerGain,
+    slot,
+    trackId: 'nocturne',
+    busGain,
     stopSequencing: () => {
       stopped = true;
       window.clearInterval(intervalId);
@@ -555,15 +805,359 @@ function createNocturneLayer(g: AudioGraph, fadeInSec: number): ActiveMusicLayer
   };
 }
 
-// ---- Style 2: Crónica de 8-Bits (Melancholic Nocturnal Retro Strategy in D minor) ----
-function createChiptuneLayer(g: AudioGraph, fadeInSec: number): ActiveMusicLayer {
-  const { ctx, musicGain } = g;
+// ---- Style 2: Barcarola de Medianoche (Romantic E minor 6/8, Felt Piano + Singing String) ----
+function createBarcarolleLayer(
+  g: AudioGraph,
+  slot: TrackBusSlot,
+  busGain: GainNode,
+): ActiveMusicLayer {
+  const { ctx } = g;
   const now = ctx.currentTime;
 
   const layerGain = ctx.createGain();
-  layerGain.gain.setValueAtTime(0.0001, now);
-  layerGain.gain.linearRampToValueAtTime(1, now + fadeInSec);
-  layerGain.connect(musicGain);
+  layerGain.gain.setValueAtTime(1, now);
+  layerGain.connect(busGain);
+
+  // Warm chamber reverb network (dual damped delays for spacious river-night depth)
+  const dryBus = ctx.createGain();
+  dryBus.gain.setValueAtTime(0.82, now);
+  dryBus.connect(layerGain);
+
+  const delayA = ctx.createDelay(1.0);
+  delayA.delayTime.setValueAtTime(0.31, now);
+  const delayB = ctx.createDelay(1.0);
+  delayB.delayTime.setValueAtTime(0.47, now);
+
+  const reverbFilter = ctx.createBiquadFilter();
+  reverbFilter.type = 'lowpass';
+  reverbFilter.frequency.setValueAtTime(1450, now);
+
+  const feedbackA = ctx.createGain();
+  feedbackA.gain.setValueAtTime(0.32, now);
+  const feedbackB = ctx.createGain();
+  feedbackB.gain.setValueAtTime(0.28, now);
+
+  const wetBus = ctx.createGain();
+  wetBus.gain.setValueAtTime(0.34, now);
+
+  delayA.connect(reverbFilter);
+  delayB.connect(reverbFilter);
+  reverbFilter.connect(feedbackA);
+  reverbFilter.connect(feedbackB);
+  feedbackA.connect(delayB);
+  feedbackB.connect(delayA);
+  reverbFilter.connect(wetBus);
+  wetBus.connect(layerGain);
+
+  // Gentle vibrato LFO shared for the singing string voice
+  const vibratoLfo = ctx.createOscillator();
+  vibratoLfo.type = 'sine';
+  vibratoLfo.frequency.setValueAtTime(4.7, now);
+  vibratoLfo.start(now);
+
+  // Em -> C -> Am -> B7 -> G -> D -> Am -> B7 (8 bars, 6 eighth-notes per bar = 48 steps in 6/8)
+  const bars: ReadonlyArray<{
+    bassMidi: number;
+    arp: readonly [number, number, number, number, number, number];
+    melodyA: ReadonlyArray<number | null>;
+    melodyB: ReadonlyArray<number | null>;
+    pianoDuets: ReadonlyArray<number | null>;
+  }> = [
+    // Bar 0: Em (E2-B2-E3-G3-B3-E3)
+    {
+      bassMidi: 40,
+      arp: [40, 47, 52, 55, 59, 52],
+      melodyA: [71, null, 76, 79, null, 78],
+      melodyB: [71, 74, 76, 79, 78, 76],
+      pianoDuets: [null, null, null, 67, null, null],
+    },
+    // Bar 1: C (C2-G2-C3-E3-G3-C3)
+    {
+      bassMidi: 36,
+      arp: [36, 43, 48, 52, 55, 48],
+      melodyA: [76, null, 74, 72, null, 71],
+      melodyB: [79, null, 76, 72, 74, 72],
+      pianoDuets: [null, null, null, 64, null, null],
+    },
+    // Bar 2: Am
+    {
+      bassMidi: 45,
+      arp: [45, 52, 57, 60, 57, 52],
+      melodyA: [72, null, 76, 74, null, 72],
+      melodyB: [72, 74, 76, 81, 79, 76],
+      pianoDuets: [null, null, null, 69, null, null],
+    },
+    // Bar 3: B7
+    {
+      bassMidi: 47,
+      arp: [47, 54, 57, 63, 57, 54],
+      melodyA: [71, null, null, 69, null, 66],
+      melodyB: [75, null, 76, 75, null, 71],
+      pianoDuets: [null, null, null, 66, null, null],
+    },
+    // Bar 4: G
+    {
+      bassMidi: 43,
+      arp: [43, 50, 55, 59, 62, 55],
+      melodyA: [71, null, 74, 79, null, 78],
+      melodyB: [74, null, 79, 83, null, 79],
+      pianoDuets: [null, null, null, 71, null, null],
+    },
+    // Bar 5: D
+    {
+      bassMidi: 38,
+      arp: [38, 45, 50, 54, 57, 50],
+      melodyA: [78, null, 74, 76, null, 74],
+      melodyB: [78, 81, 78, 74, 76, 74],
+      pianoDuets: [null, null, null, 69, null, null],
+    },
+    // Bar 6: Am
+    {
+      bassMidi: 45,
+      arp: [45, 52, 57, 60, 64, 57],
+      melodyA: [72, null, 76, 74, null, 72],
+      melodyB: [76, null, 79, 76, 74, 72],
+      pianoDuets: [null, null, null, 67, null, null],
+    },
+    // Bar 7: B7
+    {
+      bassMidi: 47,
+      arp: [47, 54, 59, 63, 57, 54],
+      melodyA: [75, null, 78, 76, null, 75],
+      melodyB: [75, null, 71, 69, null, 66],
+      pianoDuets: [null, null, null, 66, null, 63],
+    },
+  ];
+
+  let stepIndex = 0;
+  let phraseIndex = 0;
+  let stopped = false;
+
+  const playWarmFeltNote = (midi: number, velocity: number, durationSec: number) => {
+    if (stopped) return;
+    const t = ctx.currentTime + 0.015;
+    const freq = midiToFreq(midi);
+
+    const tri = ctx.createOscillator();
+    tri.type = 'triangle';
+    tri.frequency.setValueAtTime(freq, t);
+
+    const sine = ctx.createOscillator();
+    sine.type = 'sine';
+    sine.frequency.setValueAtTime(freq * 1.0014, t);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(Math.min(2050, freq * 2.6 + 420), t);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(340, freq * 1.2), t + durationSec);
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, t);
+    env.gain.linearRampToValueAtTime(velocity, t + 0.025);
+    env.gain.exponentialRampToValueAtTime(velocity * 0.38, t + durationSec * 0.38);
+    env.gain.exponentialRampToValueAtTime(0.0001, t + durationSec);
+
+    tri.connect(filter);
+    sine.connect(filter);
+    filter.connect(env);
+    env.connect(dryBus);
+    env.connect(delayA);
+
+    tri.start(t);
+    sine.start(t);
+    tri.stop(t + durationSec + 0.05);
+    sine.stop(t + durationSec + 0.05);
+  };
+
+  const playSingingString = (midi: number, durationSec: number, velocity: number) => {
+    if (stopped) return;
+    const t = ctx.currentTime + 0.015;
+    const freq = midiToFreq(midi);
+
+    const saw = ctx.createOscillator();
+    saw.type = 'sawtooth';
+    saw.frequency.setValueAtTime(freq, t);
+
+    const tri = ctx.createOscillator();
+    tri.type = 'triangle';
+    tri.frequency.setValueAtTime(freq * 0.9988, t);
+
+    const vibGain = ctx.createGain();
+    vibGain.gain.setValueAtTime(0, t);
+    vibGain.gain.linearRampToValueAtTime(2.3, t + Math.min(0.45, durationSec * 0.5));
+    vibratoLfo.connect(vibGain);
+    vibGain.connect(saw.frequency);
+    vibGain.connect(tri.frequency);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(620, t);
+    filter.frequency.linearRampToValueAtTime(1280, t + Math.min(0.35, durationSec * 0.4));
+    filter.frequency.exponentialRampToValueAtTime(520, t + durationSec);
+    filter.Q.setValueAtTime(0.95, t);
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, t);
+    env.gain.linearRampToValueAtTime(velocity, t + 0.11);
+    env.gain.setValueAtTime(velocity * 0.85, t + Math.max(0.14, durationSec * 0.68));
+    env.gain.exponentialRampToValueAtTime(0.0001, t + durationSec + 0.08);
+
+    const sawGain = ctx.createGain();
+    sawGain.gain.setValueAtTime(0.45, t);
+    const triGain = ctx.createGain();
+    triGain.gain.setValueAtTime(0.7, t);
+
+    saw.connect(sawGain);
+    tri.connect(triGain);
+    sawGain.connect(filter);
+    triGain.connect(filter);
+    filter.connect(env);
+    env.connect(dryBus);
+    env.connect(delayB);
+
+    saw.start(t);
+    tri.start(t);
+    saw.stop(t + durationSec + 0.14);
+    tri.stop(t + durationSec + 0.14);
+
+    window.setTimeout(() => {
+      try {
+        vibratoLfo.disconnect(vibGain);
+        vibGain.disconnect();
+      } catch {
+        // Ignore cleanup after dispose
+      }
+    }, Math.ceil((durationSec + 0.2) * 1000));
+  };
+
+  const playBassBreath = (midi: number, durationSec: number) => {
+    if (stopped) return;
+    const t = ctx.currentTime + 0.015;
+    const freq = midiToFreq(midi);
+
+    const sine = ctx.createOscillator();
+    sine.type = 'sine';
+    sine.frequency.setValueAtTime(freq, t);
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, t);
+    env.gain.linearRampToValueAtTime(0.14, t + 0.35);
+    env.gain.exponentialRampToValueAtTime(0.0001, t + durationSec + 0.1);
+
+    sine.connect(env);
+    env.connect(layerGain);
+    sine.start(t);
+    sine.stop(t + durationSec + 0.16);
+  };
+
+  const stepDurationMs = 340; // Flowing 6/8 barcarolle (~58.8 BPM dotted quarter)
+
+  const tick = () => {
+    if (stopped || ctx.state !== 'running') return;
+    try {
+      const barIdx = Math.floor(stepIndex / 6) % bars.length;
+      const beatInBar = stepIndex % 6;
+      const bar = bars[barIdx];
+      const useAltPhrase = phraseIndex % 2 === 1;
+
+      if (beatInBar === 0) {
+        playBassBreath(bar.bassMidi, (stepDurationMs * 6) / 1000);
+      }
+
+      // 6/8 rocking lilt: accent on 0 and secondary sway on 3
+      const liltWeight =
+        beatInBar === 0
+          ? 0.132
+          : beatInBar === 3
+            ? 0.106
+            : beatInBar === 2 || beatInBar === 5
+              ? 0.072
+              : 0.084;
+      const breathMod = 0.94 + ((stepIndex + phraseIndex * 2) % 4) * 0.025;
+      playWarmFeltNote(bar.arp[beatInBar], liltWeight * breathMod, 1.15);
+
+      const melLine = useAltPhrase ? bar.melodyB : bar.melodyA;
+      const melNote = melLine[beatInBar];
+      if (melNote !== null) {
+        // Measure hold length until next non-null melody note or bar end
+        let holdSteps = 1;
+        for (let i = beatInBar + 1; i < 6; i += 1) {
+          if (melLine[i] !== null) break;
+          holdSteps += 1;
+        }
+        const melDur = (holdSteps * stepDurationMs) / 1000 + 0.16;
+        playSingingString(melNote, melDur, 0.115 * breathMod);
+      }
+
+      const duetNote = bar.pianoDuets[beatInBar];
+      if (duetNote !== null && phraseIndex % 3 !== 2) {
+        playWarmFeltNote(duetNote, 0.082, 1.3);
+      }
+
+      const nextStep = stepIndex + 1;
+      if (nextStep >= bars.length * 6) {
+        stepIndex = 0;
+        phraseIndex += 1;
+      } else {
+        stepIndex = nextStep;
+      }
+    } catch {
+      // Ignore step scheduling errors
+    }
+  };
+
+  tick();
+  const intervalId = window.setInterval(tick, stepDurationMs);
+
+  return {
+    slot,
+    trackId: 'barcarolle',
+    busGain,
+    stopSequencing: () => {
+      stopped = true;
+      window.clearInterval(intervalId);
+    },
+    dispose: () => {
+      stopped = true;
+      window.clearInterval(intervalId);
+      try {
+        vibratoLfo.stop();
+      } catch {
+        // Ignore already stopped
+      }
+      for (const n of [
+        vibratoLfo,
+        feedbackA,
+        feedbackB,
+        reverbFilter,
+        delayA,
+        delayB,
+        wetBus,
+        dryBus,
+        layerGain,
+      ]) {
+        try {
+          n.disconnect();
+        } catch {
+          // Ignore disconnect errors
+        }
+      }
+    },
+  };
+}
+
+// ---- Style 3: Crónica de 8-Bits (Melancholic Nocturnal Retro Strategy in D minor) ----
+function createChiptuneLayer(
+  g: AudioGraph,
+  slot: TrackBusSlot,
+  busGain: GainNode,
+): ActiveMusicLayer {
+  const { ctx } = g;
+  const now = ctx.currentTime;
+
+  const layerGain = ctx.createGain();
+  layerGain.gain.setValueAtTime(1, now);
+  layerGain.connect(busGain);
 
   // Master warm low-pass for chiptune so square waves are cozy, never shrill
   const chipFilter = ctx.createBiquadFilter();
@@ -743,8 +1337,9 @@ function createChiptuneLayer(g: AudioGraph, fadeInSec: number): ActiveMusicLayer
   const intervalId = window.setInterval(tick, stepMs);
 
   return {
-    style: 'chiptune',
-    layerGain,
+    slot,
+    trackId: 'chiptune',
+    busGain,
     stopSequencing: () => {
       stopped = true;
       window.clearInterval(intervalId);
@@ -762,15 +1357,18 @@ function createChiptuneLayer(g: AudioGraph, fadeInSec: number): ActiveMusicLayer
   };
 }
 
-// ---- Style 3: Archivo de Medianoche (Warm LFO Drones + River/Vinyl Murmur + Pendulum) ----
-function createArchiveLayer(g: AudioGraph, fadeInSec: number): ActiveMusicLayer {
-  const { ctx, musicGain } = g;
+// ---- Style 4: Archivo de Medianoche (Warm LFO Drones + River/Vinyl Murmur + Pendulum) ----
+function createArchiveLayer(
+  g: AudioGraph,
+  slot: TrackBusSlot,
+  busGain: GainNode,
+): ActiveMusicLayer {
+  const { ctx } = g;
   const now = ctx.currentTime;
 
   const layerGain = ctx.createGain();
-  layerGain.gain.setValueAtTime(0.0001, now);
-  layerGain.gain.linearRampToValueAtTime(1, now + fadeInSec);
-  layerGain.connect(musicGain);
+  layerGain.gain.setValueAtTime(1, now);
+  layerGain.connect(busGain);
 
   // Warm slow-modulated low drones (D2 + A2 + soft F3)
   const droneFilter = ctx.createBiquadFilter();
@@ -912,8 +1510,9 @@ function createArchiveLayer(g: AudioGraph, fadeInSec: number): ActiveMusicLayer 
   const intervalId = window.setInterval(playPendulum, 1200);
 
   return {
-    style: 'archive',
-    layerGain,
+    slot,
+    trackId: 'archive',
+    busGain,
     stopSequencing: () => {
       stopped = true;
       window.clearInterval(intervalId);
@@ -962,55 +1561,141 @@ function createArchiveLayer(g: AudioGraph, fadeInSec: number): ActiveMusicLayer 
   };
 }
 
-function createMusicLayerForStyle(
-  style: Exclude<MusicStyle, 'off'>,
+function createMusicLayerForTrack(
+  trackId: Exclude<ActiveTrackId, null>,
   g: AudioGraph,
-  fadeInSec: number,
+  slot: TrackBusSlot,
+  busGain: GainNode,
 ): ActiveMusicLayer {
-  switch (style) {
+  switch (trackId) {
     case 'nocturne':
-      return createNocturneLayer(g, fadeInSec);
+      return createNocturneLayer(g, slot, busGain);
+    case 'barcarolle':
+      return createBarcarolleLayer(g, slot, busGain);
     case 'chiptune':
-      return createChiptuneLayer(g, fadeInSec);
+      return createChiptuneLayer(g, slot, busGain);
     case 'archive':
-      return createArchiveLayer(g, fadeInSec);
+      return createArchiveLayer(g, slot, busGain);
   }
 }
 
-function syncMusicEngine(fadeSec: number = CROSSFADE_SEC): void {
-  const shouldPlay =
+function clearRotationTimer(): void {
+  if (rotationTimerId !== null) {
+    window.clearTimeout(rotationTimerId);
+    rotationTimerId = null;
+  }
+}
+
+function shouldAutoRotateClassical(): boolean {
+  const inClassical =
+    settings.musicStyle === 'classical_cycle' ||
+    (settings.autoRotateClassical &&
+      (settings.musicStyle === 'nocturne' || settings.musicStyle === 'barcarolle'));
+  return (
     audioUnlocked &&
     graph !== null &&
     graph.ctx.state === 'running' &&
     !settings.muted &&
     settings.musicPlaying &&
-    settings.musicStyle !== 'off';
+    inClassical
+  );
+}
 
-  if (!shouldPlay) {
+function scheduleRotationTimer(): void {
+  clearRotationTimer();
+  if (!shouldAutoRotateClassical() || typeof window === 'undefined') {
+    return;
+  }
+
+  rotationTimerId = window.setTimeout(() => {
+    rotationTimerId = null;
+    if (!shouldAutoRotateClassical()) return;
+
+    const nextClassical: ClassicalTrackId =
+      currentClassicalTrack === 'nocturne' ? 'barcarolle' : 'nocturne';
+    currentClassicalTrack = nextClassical;
+
+    const patch: Partial<Pick<AudioSettings, 'musicStyle'>> =
+      settings.musicStyle === 'nocturne' || settings.musicStyle === 'barcarolle'
+        ? { musicStyle: nextClassical }
+        : {};
+
+    updateSettings(patch, {
+      fadeSec: AUTO_ROTATE_CROSSFADE_SEC,
+      resetRotationTimer: true,
+    });
+  }, AUTO_ROTATE_INTERVAL_MS);
+}
+
+function resolveTargetTrackId(): ActiveTrackId {
+  if (
+    !audioUnlocked ||
+    graph === null ||
+    graph.ctx.state !== 'running' ||
+    settings.muted ||
+    !settings.musicPlaying ||
+    settings.musicStyle === 'off'
+  ) {
+    return null;
+  }
+  return settings.musicStyle === 'classical_cycle'
+    ? currentClassicalTrack
+    : settings.musicStyle;
+}
+
+function syncMusicEngine(
+  fadeSec: number = MANUAL_CROSSFADE_SEC,
+  resetRotationTimer: boolean = false,
+): void {
+  const targetTrackId = resolveTargetTrackId();
+
+  if (targetTrackId === null) {
+    clearRotationTimer();
     if (activeMusicLayer) {
-      const oldLayer = activeMusicLayer;
+      const outgoing = activeMusicLayer;
       activeMusicLayer = null;
-      fadeOutAndDisposeLayer(oldLayer, fadeSec);
+      fadeOutAndDisposeLayer(outgoing, fadeSec);
     }
     return;
   }
 
-  const targetStyle = settings.musicStyle as Exclude<MusicStyle, 'off'>;
-  if (activeMusicLayer && activeMusicLayer.style === targetStyle) {
+  if (activeMusicLayer && activeMusicLayer.trackId === targetTrackId) {
+    if (resetRotationTimer || rotationTimerId === null) {
+      scheduleRotationTimer();
+    }
     return;
   }
 
-  if (activeMusicLayer) {
-    const oldLayer = activeMusicLayer;
+  if (!graph) return;
+
+  const outgoing = activeMusicLayer;
+  const nextSlot: TrackBusSlot = outgoing ? (outgoing.slot === 'A' ? 'B' : 'A') : activeSlot;
+  activeSlot = nextSlot;
+
+  // Ensure incoming bus slot has no stale layer from a rapid prior crossfade
+  disposeSlotImmediately(nextSlot);
+
+  if (outgoing) {
     activeMusicLayer = null;
-    fadeOutAndDisposeLayer(oldLayer, fadeSec);
+    fadeOutAndDisposeLayer(outgoing, fadeSec);
   }
 
-  if (!graph) return;
+  const incomingBus = nextSlot === 'A' ? graph.trackGainA : graph.trackGainB;
   try {
-    activeMusicLayer = createMusicLayerForStyle(targetStyle, graph, fadeSec);
+    const now = graph.ctx.currentTime;
+    incomingBus.gain.cancelScheduledValues(now);
+    incomingBus.gain.setValueAtTime(0.0001, now);
+    incomingBus.gain.linearRampToValueAtTime(1, now + fadeSec);
+
+    const nextLayer = createMusicLayerForTrack(targetTrackId, graph, nextSlot, incomingBus);
+    slotLayers[nextSlot] = nextLayer;
+    activeMusicLayer = nextLayer;
   } catch {
     activeMusicLayer = null;
+  }
+
+  if (resetRotationTimer || rotationTimerId === null) {
+    scheduleRotationTimer();
   }
 }
 
@@ -1030,7 +1715,7 @@ export function setMuted(muted: boolean): void {
   if (!muted) {
     unlockAudio();
   }
-  updateSettings({ muted });
+  updateSettings({ muted }, { resetRotationTimer: !muted });
 }
 
 export function setMasterVolume(volume: number): void {
@@ -1050,20 +1735,111 @@ export function setMusicStyle(style: MusicStyle): void {
   if (style !== 'off') {
     unlockAudio();
   }
-  updateSettings({ musicStyle: style });
+  if (style === 'classical_cycle') {
+    updateSettings(
+      { musicStyle: 'classical_cycle', autoRotateClassical: true },
+      { fadeSec: MANUAL_CROSSFADE_SEC, resetRotationTimer: true },
+    );
+    return;
+  }
+  if (style === 'nocturne' || style === 'barcarolle') {
+    currentClassicalTrack = style;
+    updateSettings(
+      { musicStyle: style, autoRotateClassical: false },
+      { fadeSec: MANUAL_CROSSFADE_SEC, resetRotationTimer: true },
+    );
+    return;
+  }
+  updateSettings(
+    { musicStyle: style },
+    { fadeSec: MANUAL_CROSSFADE_SEC, resetRotationTimer: true },
+  );
+}
+
+export function setAutoRotateClassical(enabled: boolean): void {
+  if (enabled) {
+    if (settings.musicStyle === 'nocturne' || settings.musicStyle === 'barcarolle') {
+      currentClassicalTrack = settings.musicStyle;
+      updateSettings(
+        { musicStyle: 'classical_cycle', autoRotateClassical: true },
+        { fadeSec: MANUAL_CROSSFADE_SEC, resetRotationTimer: true },
+      );
+      return;
+    }
+    updateSettings(
+      { autoRotateClassical: true },
+      { fadeSec: MANUAL_CROSSFADE_SEC, resetRotationTimer: true },
+    );
+    return;
+  }
+
+  if (settings.musicStyle === 'classical_cycle') {
+    updateSettings(
+      { musicStyle: currentClassicalTrack, autoRotateClassical: false },
+      { fadeSec: MANUAL_CROSSFADE_SEC, resetRotationTimer: true },
+    );
+    return;
+  }
+
+  updateSettings(
+    { autoRotateClassical: false },
+    { fadeSec: MANUAL_CROSSFADE_SEC, resetRotationTimer: true },
+  );
+}
+
+export function nextClassicalPiece(): void {
+  unlockAudio();
+  const nextClassical: ClassicalTrackId =
+    currentClassicalTrack === 'nocturne' ? 'barcarolle' : 'nocturne';
+  currentClassicalTrack = nextClassical;
+
+  if (settings.musicStyle === 'classical_cycle') {
+    updateSettings(
+      { musicPlaying: true },
+      { fadeSec: SKIP_CLASSICAL_CROSSFADE_SEC, resetRotationTimer: true },
+    );
+    return;
+  }
+
+  if (settings.musicStyle === 'nocturne' || settings.musicStyle === 'barcarolle') {
+    updateSettings(
+      { musicStyle: nextClassical, musicPlaying: true },
+      { fadeSec: SKIP_CLASSICAL_CROSSFADE_SEC, resetRotationTimer: true },
+    );
+    return;
+  }
+
+  updateSettings(
+    {
+      musicStyle: settings.autoRotateClassical ? 'classical_cycle' : nextClassical,
+      musicPlaying: true,
+    },
+    { fadeSec: SKIP_CLASSICAL_CROSSFADE_SEC, resetRotationTimer: true },
+  );
 }
 
 export function setMusicPlaying(playing: boolean): void {
   if (playing) {
     unlockAudio();
   }
-  updateSettings({ musicPlaying: playing });
+  updateSettings(
+    { musicPlaying: playing },
+    { fadeSec: MANUAL_CROSSFADE_SEC, resetRotationTimer: true },
+  );
 }
 
 export function toggleMusicPlayback(): void {
   if (settings.musicStyle === 'off') {
     unlockAudio();
-    updateSettings({ musicStyle: 'nocturne', musicPlaying: true });
+    updateSettings(
+      {
+        musicStyle: settings.autoRotateClassical
+          ? 'classical_cycle'
+          : currentClassicalTrack,
+        musicPlaying: true,
+      },
+      { fadeSec: MANUAL_CROSSFADE_SEC, resetRotationTimer: true },
+    );
     return;
   }
   setMusicPlaying(!settings.musicPlaying);

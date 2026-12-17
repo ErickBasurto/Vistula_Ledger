@@ -224,6 +224,7 @@ export interface OllamaModelInfo {
 }
 
 export interface HealthResponse {
+  version?: string;
   status: string;
   db_ok: boolean;
   ollama_online: boolean;

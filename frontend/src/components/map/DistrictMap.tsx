@@ -1,10 +1,34 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
-import { AlertTriangle, Compass, Flame } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  AlertCircle,
+  AlertTriangle,
+  Coins,
+  Compass,
+  Eye,
+  Flame,
+  Hammer,
+  HandCoins,
+  HeartHandshake,
+  Landmark,
+  Lock,
+  Megaphone,
+  Pin,
+  RotateCw,
+  Scale,
+  Skull,
+  Wheat,
+} from 'lucide-react';
 
 import { cn } from '../../lib/cn';
 import { useLedgerStore } from '../../store/useLedgerStore';
-import type { AgentState, CharacterDef, DistrictDef, DistrictId } from '../../types/api';
+import type {
+  ActionType,
+  AgentState,
+  CharacterDef,
+  DistrictDef,
+  DistrictId,
+} from '../../types/api';
 import { CharacterEmblem } from '../emblems/CharacterEmblem';
 
 interface Point2D {
@@ -915,11 +939,136 @@ function DistrictSilhouette({
   }
 }
 
+interface BubbleDescriptor {
+  label: string;
+  toneClass: string;
+  icon: typeof Hammer;
+  excerpt: string | null;
+}
+
+function getActionBubbleDescriptor(
+  actionType: ActionType | null,
+  revealedSecret: boolean,
+  excerpt: string | null,
+): BubbleDescriptor | null {
+  if (revealedSecret) {
+    return {
+      label: '¡Secreto!',
+      toneClass:
+        'border-rose-400/80 bg-[#2c1014]/95 text-rose-100 shadow-[0_6px_18px_rgba(190,45,55,0.45)]',
+      icon: AlertTriangle,
+      excerpt,
+    };
+  }
+  if (!actionType) return null;
+
+  switch (actionType) {
+    case 'trabajar':
+      return {
+        label: 'Trabaja',
+        toneClass: 'border-amber-400/65 bg-[#231a0d]/95 text-amber-200',
+        icon: Hammer,
+        excerpt,
+      };
+    case 'comerciar':
+      return {
+        label: 'Comercia',
+        toneClass: 'border-amber-400/65 bg-[#231a0d]/95 text-amber-200',
+        icon: Scale,
+        excerpt,
+      };
+    case 'prestar':
+      return {
+        label: 'Presta',
+        toneClass: 'border-emerald-400/65 bg-[#0e2219]/95 text-emerald-200',
+        icon: HandCoins,
+        excerpt,
+      };
+    case 'compartir':
+      return {
+        label: 'Comparte',
+        toneClass: 'border-emerald-400/65 bg-[#0e2219]/95 text-emerald-200',
+        icon: HeartHandshake,
+        excerpt,
+      };
+    case 'robar':
+      return {
+        label: '¡Roba!',
+        toneClass: 'border-rose-400/75 bg-[#2c1014]/95 text-rose-200',
+        icon: Skull,
+        excerpt,
+      };
+    case 'delatar':
+      return {
+        label: '¡Delata!',
+        toneClass: 'border-rose-400/75 bg-[#2c1014]/95 text-rose-200',
+        icon: Megaphone,
+        excerpt,
+      };
+    case 'predicar_agitar':
+      return {
+        label: 'Predica/Agita',
+        toneClass: 'border-fuchsia-400/70 bg-[#291024]/95 text-fuchsia-200',
+        icon: Flame,
+        excerpt,
+      };
+    case 'observar':
+      return {
+        label: 'Observa',
+        toneClass: 'border-slate-400/60 bg-slate-900/95 text-slate-200',
+        icon: Eye,
+        excerpt,
+      };
+  }
+}
+
+function computeSafeBubblePercent(
+  tokenX: number,
+  tokenY: number,
+  districtCenter: Point2D,
+  indexInDistrict: number,
+  occupantsCount: number,
+): { leftPct: number; topPct: number } {
+  const staggerRow = indexInDistrict % 2;
+  const horizNudge = occupantsCount > 1 ? ((indexInDistrict % 3) - 1) * 18 : 0;
+  let bx = tokenX + horizNudge;
+  let by = tokenY < 105 ? tokenY + 34 + staggerRow * 18 : tokenY - 34 - staggerRow * 18;
+
+  for (const bridge of BRIDGES) {
+    const halfW = bridge.labelWidth / 2 + 42;
+    const halfH = 22;
+    if (Math.abs(bx - bridge.labelX) < halfW && Math.abs(by - bridge.labelY) < halfH) {
+      by = by < bridge.labelY ? bridge.labelY - halfH : bridge.labelY + halfH;
+    }
+  }
+
+  const plaqueY = districtCenter.y + 38;
+  if (Math.abs(bx - districtCenter.x) < 76 && Math.abs(by - plaqueY) < 20) {
+    by = tokenY <= plaqueY ? plaqueY - 22 : plaqueY + 22;
+  }
+
+  return {
+    leftPct: clamp((bx / VIEWBOX_WIDTH) * 100, 8, 92),
+    topPct: clamp((by / VIEWBOX_HEIGHT) * 100, 8, 92),
+  };
+}
+
+function formatSignedTrust(val: number): string {
+  const r = Math.round(val);
+  return r >= 0 ? `+${r}` : `${r}`;
+}
+
 export function DistrictMap() {
   const districts = useLedgerStore((s) => s.districts);
   const characters = useLedgerStore((s) => s.characters);
   const activeTimeline = useLedgerStore((s) => s.activeTimeline);
   const thinkingAgents = useLedgerStore((s) => s.thinkingAgents);
+  const liveDecisions = useLedgerStore((s) => s.liveDecisions);
+  const isRunningTurn = useLedgerStore((s) => s.isRunningTurn);
+  const replayBubblesNonce = useLedgerStore((s) => s.replayBubblesNonce);
+  const keepBubblesVisible = useLedgerStore((s) => s.keepBubblesVisible);
+  const triggerReplayBubbles = useLedgerStore((s) => s.triggerReplayBubbles);
+  const toggleKeepBubblesVisible = useLedgerStore((s) => s.toggleKeepBubblesVisible);
   const selectedDistrictId = useLedgerStore((s) => s.selectedDistrictId);
   const selectedCharacterId = useLedgerStore((s) => s.selectedCharacterId);
   const setSelectedDistrict = useLedgerStore((s) => s.setSelectedDistrict);
@@ -927,6 +1076,8 @@ export function DistrictMap() {
 
   const stageWrapperRef = useRef<HTMLDivElement | null>(null);
   const [stageBox, setStageBox] = useState<{ width: number; height: number } | null>(null);
+  const [hoveredCharId, setHoveredCharId] = useState<string | null>(null);
+  const [expiredBubbleEpoch, setExpiredBubbleEpoch] = useState<string | null>(null);
 
   useEffect(() => {
     const node = stageWrapperRef.current;
@@ -1026,6 +1177,8 @@ export function DistrictMap() {
       districtCenter: Point2D;
       x: number;
       y: number;
+      indexInDistrict: number;
+      occupantsCount: number;
     }> = [];
 
     (Object.keys(agentsByDistrict) as DistrictId[]).forEach((districtId) => {
@@ -1046,12 +1199,179 @@ export function DistrictMap() {
           districtCenter: center,
           x: safePoint.x,
           y: safePoint.y,
+          indexInDistrict: index,
+          occupantsCount: occupants.length,
         });
       });
     });
 
     return list;
   }, [agentsByDistrict, districtPositions]);
+
+  const districtNameById = useMemo(() => {
+    const map = new Map<DistrictId, string>();
+    for (const d of effectiveDistricts) {
+      map.set(d.id, d.name);
+    }
+    return map;
+  }, [effectiveDistricts]);
+
+  const liveDecisionByActor = useMemo(() => {
+    const map = new Map<string, (typeof liveDecisions)[number]>();
+    for (const item of liveDecisions) {
+      map.set(item.actor_id, item);
+    }
+    return map;
+  }, [liveDecisions]);
+
+  const latestEventByActor = useMemo(() => {
+    const map = new Map<string, NonNullable<typeof latestTurn>['events'][number]>();
+    if (!latestTurn) return map;
+    for (const ev of latestTurn.events) {
+      if (ev.event_kind === 'decision' && ev.actor_id) {
+        map.set(ev.actor_id, ev);
+      }
+    }
+    return map;
+  }, [latestTurn]);
+
+  const bubblesByCharId = useMemo(() => {
+    const map = new Map<string, BubbleDescriptor>();
+    for (const placement of tokenPlacements) {
+      const charId = placement.char.id;
+      const live = liveDecisionByActor.get(charId);
+      if (live) {
+        const desc = getActionBubbleDescriptor(
+          live.decision.action_type,
+          false,
+          live.decision.monologue || live.decision.reasoning_tag,
+        );
+        if (desc) map.set(charId, desc);
+        continue;
+      }
+
+      const ev = latestEventByActor.get(charId);
+      if (ev) {
+        const desc = getActionBubbleDescriptor(
+          ev.action_type,
+          ev.revealed_secret,
+          ev.monologue || ev.resolution_text,
+        );
+        if (desc) map.set(charId, desc);
+        continue;
+      }
+
+      if (placement.state?.last_action) {
+        const desc = getActionBubbleDescriptor(
+          placement.state.last_action,
+          false,
+          null,
+        );
+        if (desc) map.set(charId, desc);
+      }
+    }
+    return map;
+  }, [tokenPlacements, liveDecisionByActor, latestEventByActor]);
+
+  const hasAnyBubbles = bubblesByCharId.size > 0;
+  const bubbleEpochKey = `${activeTimeline?.id ?? 'none'}:${latestTurn?.turn_number ?? -1}:${replayBubblesNonce}:${liveDecisions.length}:${keepBubblesVisible ? 'pin' : 'auto'}`;
+  const bubblesVisible =
+    hasAnyBubbles && (keepBubblesVisible || isRunningTurn || expiredBubbleEpoch !== bubbleEpochKey);
+
+  useEffect(() => {
+    if (!hasAnyBubbles || keepBubblesVisible || isRunningTurn) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setExpiredBubbleEpoch(bubbleEpochKey);
+    }, 7000);
+    return () => window.clearTimeout(timer);
+  }, [hasAnyBubbles, keepBubblesVisible, isRunningTurn, bubbleEpochKey]);
+
+  const hoveredPlacement = useMemo(
+    () => (hoveredCharId ? tokenPlacements.find((p) => p.char.id === hoveredCharId) ?? null : null),
+    [hoveredCharId, tokenPlacements],
+  );
+
+  const hoveredDetails = useMemo(() => {
+    if (!hoveredPlacement) return null;
+    const { char, state, districtId, x, y } = hoveredPlacement;
+    const zlotys = state?.zlotys ?? char.initial_zlotys;
+    const rations = state?.rations ?? char.initial_rations;
+    const activeDebts = (latestTurn?.world_state.debts ?? []).filter(
+      (d) => !d.paid && (d.debtor_id === char.id || d.creditor_id === char.id),
+    );
+    const owedTotal = activeDebts
+      .filter((d) => d.debtor_id === char.id)
+      .reduce((acc, d) => acc + d.amount, 0);
+    const creditTotal = activeDebts
+      .filter((d) => d.creditor_id === char.id)
+      .reduce((acc, d) => acc + d.amount, 0);
+    const totalDebtVolume = owedTotal + creditTotal;
+
+    const trustRow = latestTurn?.world_state.trust_matrix[char.id] ?? {};
+    const activeIds =
+      activeTimeline?.active_character_ids.filter((id) => id !== char.id) ??
+      characters.filter((c) => c.id !== char.id).map((c) => c.id);
+
+    let bestAlly: { name: string; score: number } | null = null;
+    let worstRival: { name: string; score: number } | null = null;
+    for (const otherId of activeIds) {
+      const score = trustRow[otherId] ?? 0;
+      const otherName = characterMap.get(otherId)?.short_name ?? otherId;
+      if (!bestAlly || score > bestAlly.score) {
+        bestAlly = { name: otherName, score };
+      }
+      if (!worstRival || score < worstRival.score) {
+        worstRival = { name: otherName, score };
+      }
+    }
+
+    const live = liveDecisionByActor.get(char.id);
+    const ev = latestEventByActor.get(char.id);
+    const bubble = bubblesByCharId.get(char.id);
+    const rawExcerpt =
+      live?.decision.monologue ||
+      ev?.monologue ||
+      ev?.resolution_text ||
+      (bubble ? `Acción: ${bubble.label}` : null) ||
+      char.quote;
+
+    const xPct = (x / VIEWBOX_WIDTH) * 100;
+    const yPct = (y / VIEWBOX_HEIGHT) * 100;
+    const placeLeft = xPct > 62;
+    const placeAbove = yPct > 55;
+
+    return {
+      char,
+      state,
+      districtName: districtNameById.get(districtId) ?? districtId,
+      zlotys,
+      rations,
+      owedTotal,
+      creditTotal,
+      totalDebtVolume,
+      bestAlly,
+      worstRival,
+      excerpt: rawExcerpt,
+      placeLeft,
+      placeAbove,
+      xPct,
+      yPct,
+    };
+  }, [
+    hoveredPlacement,
+    latestTurn,
+    activeTimeline,
+    characters,
+    characterMap,
+    liveDecisionByActor,
+    latestEventByActor,
+    bubblesByCharId,
+    districtNameById,
+  ]);
+
+  const breadPrice = latestTurn?.world_state.bread_price ?? 0;
 
   return (
     <div
@@ -1728,11 +2048,22 @@ export function DistrictMap() {
                 const isThinking = thinkingAgents.includes(char.id);
                 const isSecretRevealed = state?.secret_revealed ?? false;
                 const isCharSelected = selectedCharacterId === char.id;
+                const isCriticalScarcity =
+                  state !== null &&
+                  (state.rations <= 0 || (breadPrice > 0 && state.zlotys < breadPrice));
+                const hasRecentActivity =
+                  liveDecisionByActor.has(char.id) ||
+                  latestEventByActor.has(char.id) ||
+                  Boolean(state?.last_action);
 
                 return (
                   <motion.button
                     key={char.id}
                     type="button"
+                    onMouseEnter={() => setHoveredCharId(char.id)}
+                    onMouseLeave={() =>
+                      setHoveredCharId((prev) => (prev === char.id ? null : prev))
+                    }
                     onClick={(e) => {
                       e.stopPropagation();
                       setSelectedCharacter(char.id, districtId, true);
@@ -1784,6 +2115,22 @@ export function DistrictMap() {
                           <AlertTriangle className="h-2.5 w-2.5" />
                         </span>
                       )}
+
+                      {isCriticalScarcity && (
+                        <span
+                          className="absolute -left-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full border border-amber-300/70 bg-[#5c1e16] text-amber-200 shadow"
+                          title="Escasez crítica (sin raciones o sin zł para pan)"
+                        >
+                          <AlertCircle className="h-2.5 w-2.5" />
+                        </span>
+                      )}
+
+                      {hasRecentActivity && !isThinking && (
+                        <span
+                          className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border border-[#0b0f16] bg-emerald-400 shadow"
+                          title="Actividad reciente en el turno"
+                        />
+                      )}
                     </div>
 
                     <span
@@ -1800,6 +2147,173 @@ export function DistrictMap() {
                 );
               })}
             </div>
+
+            {/* Burbujas flotantes de acción sobre los personajes */}
+            <div className="pointer-events-none absolute inset-0 z-30">
+              <AnimatePresence>
+                {bubblesVisible &&
+                  tokenPlacements.map(
+                    ({ char, districtCenter, x, y, indexInDistrict, occupantsCount }) => {
+                      const bubble = bubblesByCharId.get(char.id);
+                      if (!bubble) return null;
+                      const Icon = bubble.icon;
+                      const pos = computeSafeBubblePercent(
+                        x,
+                        y,
+                        districtCenter,
+                        indexInDistrict,
+                        occupantsCount,
+                      );
+
+                      return (
+                        <motion.div
+                          key={`bubble-${char.id}-${bubble.label}`}
+                          initial={{ opacity: 0, y: 6, scale: 0.88 }}
+                          animate={{ opacity: 1, y: 0, scale: 1 }}
+                          exit={{ opacity: 0, y: -4, scale: 0.92 }}
+                          transition={{ duration: 0.28, ease: 'easeOut' }}
+                          style={{
+                            left: `${pos.leftPct}%`,
+                            top: `${pos.topPct}%`,
+                            transform: 'translate(-50%, -50%)',
+                          }}
+                          className={cn(
+                            'absolute inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium shadow-md backdrop-blur-sm',
+                            bubble.toneClass,
+                          )}
+                        >
+                          <Icon className="h-2.5 w-2.5 shrink-0" />
+                          <span>{bubble.label}</span>
+                        </motion.div>
+                      );
+                    },
+                  )}
+              </AnimatePresence>
+            </div>
+
+            {/* Tarjeta flotante rápida al pasar el cursor por una ficha */}
+            <AnimatePresence>
+              {hoveredDetails && (
+                <motion.div
+                  key={`hover-card-${hoveredDetails.char.id}`}
+                  initial={{ opacity: 0, scale: 0.96 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.96 }}
+                  transition={{ duration: 0.14 }}
+                  style={{
+                    ...(hoveredDetails.placeLeft
+                      ? { right: `${clamp(100 - hoveredDetails.xPct + 3, 2, 70)}%` }
+                      : { left: `${clamp(hoveredDetails.xPct + 3, 2, 70)}%` }),
+                    ...(hoveredDetails.placeAbove
+                      ? { bottom: `${clamp(100 - hoveredDetails.yPct - 3, 2, 64)}%` }
+                      : { top: `${clamp(hoveredDetails.yPct - 3, 2, 64)}%` }),
+                  }}
+                  className="pointer-events-none absolute z-40 w-[272px] max-w-[86%] rounded-md border border-[#c99348]/45 bg-[#0e1218]/96 p-3 text-left shadow-[0_18px_42px_rgba(0,0,0,0.85)] backdrop-blur-md"
+                >
+                  <div className="flex items-start justify-between gap-2 border-b border-[#b6a78d]/15 pb-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <CharacterEmblem
+                        characterId={hoveredDetails.char.id}
+                        isChaos={hoveredDetails.char.is_chaos}
+                        size={30}
+                      />
+                      <div className="min-w-0">
+                        <div className="truncate font-serif text-sm font-semibold text-[#f3e6cf]">
+                          {hoveredDetails.char.name}
+                        </div>
+                        <div className="truncate text-[11px] text-[#b6a78d]">
+                          {hoveredDetails.char.role}
+                        </div>
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded border border-[#b6a78d]/25 bg-[#171b23] px-1.5 py-0.5 font-mono text-[9.5px] text-[#d8cbb4]">
+                      {hoveredDetails.districtName}
+                    </span>
+                  </div>
+
+                  <div className="mt-1.5 truncate font-mono text-[10px] text-[#c99348]">
+                    {hoveredDetails.char.ethical_doctrine}
+                  </div>
+
+                  <div className="mt-2 grid grid-cols-3 gap-1.5 font-mono text-[10.5px]">
+                    <div className="rounded border border-[#b6a78d]/15 bg-[#131821] px-1.5 py-1">
+                      <div className="flex items-center gap-1 text-[9px] uppercase text-[#b6a78d]/75">
+                        <Coins className="h-2.5 w-2.5 text-[#c99348]" />
+                        Złotys
+                      </div>
+                      <div className="font-semibold tabular-nums text-[#f2dfb7]">
+                        {hoveredDetails.zlotys} zł
+                      </div>
+                    </div>
+                    <div className="rounded border border-[#b6a78d]/15 bg-[#131821] px-1.5 py-1">
+                      <div className="flex items-center gap-1 text-[9px] uppercase text-[#b6a78d]/75">
+                        <Wheat className="h-2.5 w-2.5 text-emerald-400" />
+                        Pan
+                      </div>
+                      <div
+                        className={cn(
+                          'font-semibold tabular-nums',
+                          hoveredDetails.rations <= 0 ? 'text-rose-300' : 'text-emerald-200',
+                        )}
+                      >
+                        {hoveredDetails.rations} rac.
+                      </div>
+                    </div>
+                    <div className="rounded border border-[#b6a78d]/15 bg-[#131821] px-1.5 py-1">
+                      <div className="flex items-center gap-1 text-[9px] uppercase text-[#b6a78d]/75">
+                        <Landmark className="h-2.5 w-2.5 text-amber-300" />
+                        Deuda
+                      </div>
+                      <div className="font-semibold tabular-nums text-amber-200">
+                        {hoveredDetails.owedTotal > 0
+                          ? `${hoveredDetails.owedTotal} zł`
+                          : hoveredDetails.creditTotal > 0
+                            ? `+${hoveredDetails.creditTotal} zł`
+                            : '0 zł'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-2 flex items-center justify-between gap-2 font-mono text-[10px]">
+                    <span className="text-[#b6a78d]/80">Secreto:</span>
+                    {hoveredDetails.state?.secret_revealed ? (
+                      <span className="inline-flex items-center gap-1 rounded border border-rose-400/50 bg-rose-950/60 px-1.5 py-0.5 text-rose-200">
+                        <AlertTriangle className="h-2.5 w-2.5" />
+                        Expuesto
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 rounded border border-[#b6a78d]/25 bg-[#161a22] px-1.5 py-0.5 text-[#b6a78d]">
+                        <Lock className="h-2.5 w-2.5" />
+                        Oculto
+                      </span>
+                    )}
+                  </div>
+
+                  {(hoveredDetails.bestAlly || hoveredDetails.worstRival) && (
+                    <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-[#b6a78d]/12 pt-1.5 font-mono text-[9.5px]">
+                      {hoveredDetails.bestAlly && (
+                        <span className="truncate text-emerald-300">
+                          Aliado: {hoveredDetails.bestAlly.name} (
+                          {formatSignedTrust(hoveredDetails.bestAlly.score)})
+                        </span>
+                      )}
+                      {hoveredDetails.worstRival && (
+                        <span className="truncate text-rose-300">
+                          Rival: {hoveredDetails.worstRival.name} (
+                          {formatSignedTrust(hoveredDetails.worstRival.score)})
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {hoveredDetails.excerpt && (
+                    <p className="mt-2 line-clamp-2 border-l-2 border-[#c99348]/45 pl-2 font-serif text-[12px] italic leading-snug text-[#d9ceb8]">
+                      «{hoveredDetails.excerpt}»
+                    </p>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         </div>
       </div>
@@ -1826,10 +2340,44 @@ export function DistrictMap() {
             </span>
           </div>
 
-          <span className="inline-flex items-center gap-1.5 text-[10.5px] text-[#b6a78d]/80">
-            <Compass className="h-3.5 w-3.5 text-[#c99348]" />
-            Haz clic en un distrito o personaje para abrir el Inspector (I)
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={!hasAnyBubbles}
+              onClick={triggerReplayBubbles}
+              className={cn(
+                'inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10.5px] transition',
+                hasAnyBubbles
+                  ? 'border-[#b6a78d]/25 bg-[#151a22] text-[#e7dcc6] hover:border-[#c99348]/60 hover:text-amber-200'
+                  : 'cursor-not-allowed border-[#b6a78d]/12 bg-[#11151b] text-[#b6a78d]/40',
+              )}
+              title="Mostrar nuevamente las burbujas de acción sobre el mapa"
+            >
+              <RotateCw className="h-3 w-3" />
+              <span>Repetir avisos</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleKeepBubblesVisible}
+              aria-pressed={keepBubblesVisible}
+              className={cn(
+                'inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10.5px] transition',
+                keepBubblesVisible
+                  ? 'border-[#c99348]/70 bg-[#c99348]/20 text-amber-200'
+                  : 'border-[#b6a78d]/25 bg-[#151a22] text-[#b6a78d] hover:border-[#c99348]/50 hover:text-[#e7dcc6]',
+              )}
+              title="Mantener visibles las burbujas de acción sin desvanecimiento"
+            >
+              <Pin className="h-3 w-3" />
+              <span>Fijar avisos</span>
+            </button>
+
+            <span className="hidden items-center gap-1.5 text-[10.5px] text-[#b6a78d]/80 xl:inline-flex">
+              <Compass className="h-3.5 w-3.5 text-[#c99348]" />
+              Clic en distrito o personaje → Inspector (I)
+            </span>
+          </div>
         </div>
       </footer>
     </div>

@@ -12,7 +12,9 @@ from fastapi.staticfiles import StaticFiles
 from app.api.routes import router
 from app.db.database import init_db
 from app.llm.ollama_client import OllamaClient
+from app.models.schemas import read_app_version
 
+APP_VERSION = read_app_version()
 FRONTEND_DIST_DIR = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
 
@@ -26,7 +28,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await app.state.ollama.close()
 
 
-app = FastAPI(title="Vistula Ledger", lifespan=lifespan)
+app = FastAPI(title="Vistula Ledger", version=APP_VERSION, lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

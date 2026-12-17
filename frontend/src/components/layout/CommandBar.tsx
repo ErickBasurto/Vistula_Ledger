@@ -6,6 +6,7 @@ import {
   ScrollText,
   Search,
   Stamp,
+  Users,
 } from 'lucide-react';
 
 import { playUiClick } from '../../lib/audio';
@@ -60,28 +61,32 @@ export function CommandBar() {
 
   return (
     <footer className="z-20 h-[62px] shrink-0 border-t border-[#b6a78d]/20 bg-[#0d0c0b]/96 backdrop-blur-md">
-      <div className="mx-auto flex h-full w-full max-w-[1920px] items-center justify-between gap-3 px-4">
+      <div className="mx-auto flex h-full w-full max-w-[1920px] items-center justify-between gap-2.5 px-3 sm:px-4">
         {/* Izquierda: Decretos Ukaz activos */}
-        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
           {activeUkaz.length === 0 ? (
             <button
               type="button"
               onClick={() => toggleDrawer('ukaz')}
               title="Abrir consola de decretos Ukaz para promulgar medidas"
-              className="inline-flex max-w-full items-center gap-1.5 truncate rounded-sm border border-dashed border-[#b6a78d]/30 bg-[#151311]/75 px-2.5 py-1.5 text-xs text-[#b6a78d] transition hover:border-[#c99348]/60 hover:text-[#e7dcc6]"
+              className="inline-flex max-w-full items-center gap-1.5 truncate rounded-sm border border-dashed border-[#b6a78d]/30 bg-[#151311]/75 px-2 py-1.5 text-xs text-[#b6a78d] transition hover:border-[#c99348]/60 hover:text-[#e7dcc6]"
             >
               <Stamp className="h-3.5 w-3.5 shrink-0 text-[#c99348]/80" />
-              <span className="truncate">Sin Ukaz activos · Emitir</span>
+              <span className="truncate xl:hidden">Emitir Ukaz</span>
+              <span className="hidden truncate xl:inline">Sin Ukaz activos · Emitir</span>
             </button>
           ) : (
             <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
-              {activeUkaz.slice(0, 3).map((ukaz) => (
+              {activeUkaz.slice(0, 3).map((ukaz, idx) => (
                 <button
                   key={ukaz.id}
                   type="button"
                   onClick={() => toggleDrawer('ukaz')}
                   title={`${ukaz.title} (${toRomanIntensity(ukaz.intensity)}) · ${ukaz.remaining_turns} turnos restantes`}
-                  className="inline-flex min-w-0 max-w-[180px] items-center gap-1.5 rounded-sm border border-[#8f2d2a]/60 bg-[#2a1211]/85 px-2 py-1 text-xs text-[#f2d6d3] transition hover:border-[#c99348]/70 hover:bg-[#361715]"
+                  className={cn(
+                    'min-w-0 max-w-[132px] items-center gap-1 rounded-sm border border-[#8f2d2a]/60 bg-[#2a1211]/85 px-2 py-1 text-xs text-[#f2d6d3] transition hover:border-[#c99348]/70 hover:bg-[#361715] 2xl:max-w-[175px]',
+                    idx === 2 ? 'hidden 2xl:inline-flex' : 'inline-flex',
+                  )}
                 >
                   <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#d96b66]" />
                   <span className="truncate font-medium">{ukaz.title}</span>
@@ -93,14 +98,18 @@ export function CommandBar() {
                   </span>
                 </button>
               ))}
-              {activeUkaz.length > 3 && (
+              {activeUkaz.length > 2 && (
                 <button
                   type="button"
                   onClick={() => toggleDrawer('ukaz')}
-                  className="shrink-0 rounded-sm border border-[#b6a78d]/25 bg-[#151311] px-2 py-1 font-mono text-[11px] text-[#c99348] transition hover:border-[#c99348]/60"
+                  className={cn(
+                    'shrink-0 rounded-sm border border-[#b6a78d]/25 bg-[#151311] px-2 py-1 font-mono text-[11px] text-[#c99348] transition hover:border-[#c99348]/60',
+                    activeUkaz.length === 3 ? '2xl:hidden' : '',
+                  )}
                   title="Ver todos los decretos Ukaz activos"
                 >
-                  +{activeUkaz.length - 3}
+                  <span className="2xl:hidden">+{activeUkaz.length - 2}</span>
+                  <span className="hidden 2xl:inline">+{activeUkaz.length - 3}</span>
                 </button>
               )}
             </div>
@@ -122,7 +131,7 @@ export function CommandBar() {
                 : 'Ejecutar el siguiente turno: los habitantes deliberan en paralelo con IA local'
             }
             className={cn(
-              'relative inline-flex min-w-[205px] items-center justify-center gap-2 overflow-hidden rounded-sm border px-5 py-2.5 text-xs font-semibold uppercase tracking-wider transition',
+              'relative inline-flex min-w-[184px] items-center justify-center gap-2 overflow-hidden rounded-sm border px-4 py-2.5 text-xs font-semibold uppercase tracking-wider transition xl:min-w-[198px] xl:px-5',
               isRunningTurn
                 ? 'cursor-wait border-[#c99348]/55 bg-[#241d15] text-[#e7dcc6]'
                 : 'border-[#c99348]/80 bg-gradient-to-b from-[#9c2f2b] to-[#7a221f] text-[#f9eee8] shadow-[0_6px_18px_-6px_rgba(201,147,72,0.45),inset_0_1px_0_rgba(255,235,215,0.2)] hover:border-[#e3b067] hover:from-[#ad3733] hover:to-[#8a2824]',
@@ -149,7 +158,7 @@ export function CommandBar() {
           </button>
         </div>
 
-        {/* Derecha: 4 botones de drawers exclusivos */}
+        {/* Derecha: 5 botones de drawers exclusivos */}
         <div
           data-tour="command-drawers"
           className="flex min-w-0 flex-1 items-center justify-end gap-1.5"
@@ -160,7 +169,7 @@ export function CommandBar() {
             onClick={() => toggleDrawer('ukaz')}
             title="Abrir o cerrar la consola de decretos Ukaz (Atajo: U)"
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-sm border px-2.5 py-1.5 text-xs font-medium transition',
+              'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border px-2 py-1.5 text-xs font-medium transition',
               activeDrawer === 'ukaz'
                 ? 'border-[#b94440] bg-[#8f2d2a] text-[#fff1ef] shadow-[0_0_14px_-4px_rgba(143,45,42,0.85)]'
                 : 'border-[#b6a78d]/25 bg-[#151311] text-[#e7dcc6] hover:border-[#c99348]/55 hover:text-[#c99348]',
@@ -180,7 +189,7 @@ export function CommandBar() {
                 {activeUkaz.length}
               </span>
             )}
-            <kbd className="hidden rounded-sm border border-current/25 px-1 font-mono text-[10px] opacity-70 sm:inline">
+            <kbd className="hidden rounded-sm border border-current/25 px-1 font-mono text-[10px] opacity-70 xl:inline">
               U
             </kbd>
           </button>
@@ -194,7 +203,7 @@ export function CommandBar() {
             }}
             title="Abrir o cerrar la crónica de deliberaciones y pensamientos (Atajo: C)"
             className={cn(
-              'relative inline-flex items-center gap-1.5 rounded-sm border px-2.5 py-1.5 text-xs font-medium transition',
+              'relative inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border px-2 py-1.5 text-xs font-medium transition',
               activeDrawer === 'chronicle'
                 ? 'border-[#c99348]/80 bg-[#262018] text-[#e7be7e]'
                 : 'border-[#b6a78d]/25 bg-[#151311] text-[#e7dcc6] hover:border-[#c99348]/55 hover:text-[#c99348]',
@@ -208,8 +217,27 @@ export function CommandBar() {
                 aria-label="Actividad reciente en crónica"
               />
             )}
-            <kbd className="hidden rounded-sm border border-current/25 px-1 font-mono text-[10px] opacity-70 sm:inline">
+            <kbd className="hidden rounded-sm border border-current/25 px-1 font-mono text-[10px] opacity-70 xl:inline">
               C
+            </kbd>
+          </button>
+
+          <button
+            type="button"
+            data-tour="btn-census"
+            onClick={() => toggleDrawer('census')}
+            title="Abrir censo rápido de todos los habitantes activos (Atajo: P)"
+            className={cn(
+              'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border px-2 py-1.5 text-xs font-medium transition',
+              activeDrawer === 'census'
+                ? 'border-[#c99348]/80 bg-[#262018] text-[#e7be7e]'
+                : 'border-[#b6a78d]/25 bg-[#151311] text-[#e7dcc6] hover:border-[#c99348]/55 hover:text-[#c99348]',
+            )}
+          >
+            <Users className="h-3.5 w-3.5 shrink-0" />
+            <span>Censo</span>
+            <kbd className="hidden rounded-sm border border-current/25 px-1 font-mono text-[10px] opacity-70 xl:inline">
+              P
             </kbd>
           </button>
 
@@ -219,7 +247,7 @@ export function CommandBar() {
             onClick={() => toggleDrawer('inspector')}
             title="Inspeccionar distrito o habitante seleccionado (Atajo: I)"
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-sm border px-2.5 py-1.5 text-xs font-medium transition',
+              'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border px-2 py-1.5 text-xs font-medium transition',
               activeDrawer === 'inspector'
                 ? 'border-[#c99348]/80 bg-[#262018] text-[#e7be7e]'
                 : 'border-[#b6a78d]/25 bg-[#151311] text-[#e7dcc6] hover:border-[#c99348]/55 hover:text-[#c99348]',
@@ -233,7 +261,7 @@ export function CommandBar() {
                 aria-hidden="true"
               />
             )}
-            <kbd className="hidden rounded-sm border border-current/25 px-1 font-mono text-[10px] opacity-70 sm:inline">
+            <kbd className="hidden rounded-sm border border-current/25 px-1 font-mono text-[10px] opacity-70 xl:inline">
               I
             </kbd>
           </button>
@@ -244,7 +272,7 @@ export function CommandBar() {
             onClick={() => toggleDrawer('archive')}
             title="Gestionar líneas temporales, bifurcaciones y comparativas (Atajo: R)"
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-sm border px-2.5 py-1.5 text-xs font-medium transition',
+              'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border px-2 py-1.5 text-xs font-medium transition',
               activeDrawer === 'archive'
                 ? 'border-[#c99348]/80 bg-[#262018] text-[#e7be7e]'
                 : 'border-[#b6a78d]/25 bg-[#151311] text-[#e7dcc6] hover:border-[#c99348]/55 hover:text-[#c99348]',
@@ -257,7 +285,7 @@ export function CommandBar() {
                 {timelines.length}
               </span>
             )}
-            <kbd className="hidden rounded-sm border border-current/25 px-1 font-mono text-[10px] opacity-70 sm:inline">
+            <kbd className="hidden rounded-sm border border-current/25 px-1 font-mono text-[10px] opacity-70 xl:inline">
               R
             </kbd>
           </button>

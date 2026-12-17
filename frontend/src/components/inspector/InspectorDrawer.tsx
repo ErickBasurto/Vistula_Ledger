@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -130,8 +130,36 @@ export function InspectorDrawer() {
   const selectedCharacterId = useLedgerStore((s) => s.selectedCharacterId);
   const setSelectedDistrict = useLedgerStore((s) => s.setSelectedDistrict);
   const setSelectedCharacter = useLedgerStore((s) => s.setSelectedCharacter);
+  const selectAdjacentCharacter = useLedgerStore((s) => s.selectAdjacentCharacter);
   const setInspectedCharacter = useLedgerStore((s) => s.setInspectedCharacter);
+  const inspectedCharacterId = useLedgerStore((s) => s.inspectedCharacterId);
   const closeDrawer = useLedgerStore((s) => s.closeDrawer);
+
+  useEffect(() => {
+    const isEditable = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return true;
+      return target.isContentEditable;
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (inspectedCharacterId !== null) return;
+      if (isEditable(event.target) || isEditable(document.activeElement)) return;
+
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        selectAdjacentCharacter(-1);
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        selectAdjacentCharacter(1);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectAdjacentCharacter, inspectedCharacterId]);
 
   const effectiveDistricts = useMemo(
     () => (districts.length > 0 ? districts : FALLBACK_DISTRICTS),
@@ -248,6 +276,14 @@ export function InspectorDrawer() {
   );
 
   const isCharacterMode = selectedCharacterEntry !== null;
+  const activeCharacterIds = useMemo(
+    () => activeTimeline?.active_character_ids ?? characters.map((c) => c.id),
+    [activeTimeline, characters],
+  );
+  const totalActiveCharacters = activeCharacterIds.length;
+  const currentCharPos = selectedCharacterEntry
+    ? activeCharacterIds.indexOf(selectedCharacterEntry.char.id) + 1
+    : 0;
 
   return (
     <div className="flex h-full flex-col bg-[#12100e] text-[#e7dcc6]">
@@ -271,6 +307,33 @@ export function InspectorDrawer() {
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        {/* Navegación rápida entre expedientes activos */}
+        {totalActiveCharacters > 0 && (
+          <div className="mt-2 flex items-center justify-between gap-2 rounded-sm border border-[#b6a78d]/15 bg-[#12100e] px-2 py-1">
+            <button
+              type="button"
+              onClick={() => selectAdjacentCharacter(-1)}
+              title="Habitante anterior (←)"
+              className="inline-flex items-center gap-1 rounded-sm px-2 py-0.5 font-mono text-[10.5px] text-[#b6a78d] transition hover:bg-[#1c1916] hover:text-[#f2d6a0]"
+            >
+              ‹ Anterior
+            </button>
+
+            <span className="font-mono text-[10.5px] tabular-nums text-[#c99348]">
+              {currentCharPos > 0 ? currentCharPos : '—'} / {totalActiveCharacters}
+            </span>
+
+            <button
+              type="button"
+              onClick={() => selectAdjacentCharacter(1)}
+              title="Siguiente habitante (→)"
+              className="inline-flex items-center gap-1 rounded-sm px-2 py-0.5 font-mono text-[10.5px] text-[#b6a78d] transition hover:bg-[#1c1916] hover:text-[#f2d6a0]"
+            >
+              Siguiente ›
+            </button>
+          </div>
+        )}
 
         {/* Selector rápido de los 7 distritos */}
         <div

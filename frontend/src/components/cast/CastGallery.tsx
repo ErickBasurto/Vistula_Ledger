@@ -282,7 +282,7 @@ export function CastGallery() {
             </span>
           </div>
 
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+          <div className="grid items-stretch gap-3.5 md:grid-cols-2 xl:grid-cols-4">
             {scenarios.map((scenario) => {
               const active = selectedScenarioId === scenario.id;
               return (
@@ -291,7 +291,7 @@ export function CastGallery() {
                   type="button"
                   onClick={() => handleApplyScenario(scenario)}
                   className={cn(
-                    'archival-card group flex flex-col justify-between rounded-sm p-3.5 text-left transition',
+                    'archival-card group flex h-full flex-col justify-between rounded-sm p-4 text-left transition',
                     active
                       ? 'border-[#c99348] bg-[#1c1916] shadow-[0_0_0_1px_rgba(201,147,72,0.35)]'
                       : 'hover:border-[#b6a78d]/45 hover:bg-[#1a1714]',
@@ -299,7 +299,7 @@ export function CastGallery() {
                 >
                   <div>
                     <div className="flex items-start justify-between gap-2">
-                      <h3 className="font-serif text-lg font-semibold text-[#e7dcc6] group-hover:text-[#c99348]">
+                      <h3 className="font-serif text-lg font-semibold leading-snug text-[#e7dcc6] group-hover:text-[#c99348]">
                         {scenario.title}
                       </h3>
                       {scenario.chaos_enabled && (
@@ -311,14 +311,43 @@ export function CastGallery() {
                     <p className="mt-0.5 font-mono text-[10px] uppercase tracking-wider text-[#c99348]/90">
                       {scenario.subtitle}
                     </p>
-                    <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[#b6a78d]">
+                    <p className="mt-2.5 text-xs leading-relaxed text-[#b6a78d]">
                       {scenario.description}
                     </p>
                   </div>
 
-                  <div className="mt-3 flex items-center justify-between border-t border-[#b6a78d]/15 pt-2 font-mono text-[10px] text-[#b6a78d] tabular-nums">
-                    <span>{scenario.recommended_character_ids.length} hab.</span>
-                    <span>Pan {scenario.initial_bread_price} zł · Tensión {scenario.initial_tension}%</span>
+                  <div className="mt-auto pt-4">
+                    <div className="flex flex-wrap items-center gap-1.5 border-t border-[#b6a78d]/15 pt-3 font-mono text-[10px] tabular-nums">
+                      <span
+                        className={cn(
+                          'rounded-sm border px-1.5 py-0.5',
+                          scenario.chaos_enabled
+                            ? 'border-[#8f2d2a]/70 bg-[#8f2d2a]/25 text-[#f3d1cf]'
+                            : 'border-[#b6a78d]/20 bg-[#12100e] text-[#b6a78d]',
+                        )}
+                      >
+                        {scenario.chaos_enabled ? 'Caos Extra' : 'Estándar'}
+                      </span>
+                      <span className="rounded-sm border border-[#b6a78d]/20 bg-[#12100e] px-1.5 py-0.5 text-[#e7dcc6]/90">
+                        {scenario.recommended_character_ids.length} hab. recomendados
+                      </span>
+                      <span className="rounded-sm border border-[#b6a78d]/20 bg-[#12100e] px-1.5 py-0.5 text-[#b6a78d]">
+                        Pan {scenario.initial_bread_price} zł
+                      </span>
+                      <span className="rounded-sm border border-[#b6a78d]/20 bg-[#12100e] px-1.5 py-0.5 text-[#b6a78d]">
+                        Reserva {scenario.initial_food_reserve}
+                      </span>
+                      <span
+                        className={cn(
+                          'rounded-sm border px-1.5 py-0.5',
+                          scenario.initial_tension >= 60
+                            ? 'border-[#8f2d2a]/55 bg-[#2a1211]/70 text-[#f0b4b0]'
+                            : 'border-[#b6a78d]/20 bg-[#12100e] text-[#b6a78d]',
+                        )}
+                      >
+                        Tensión {scenario.initial_tension}%
+                      </span>
+                    </div>
                   </div>
                 </button>
               );

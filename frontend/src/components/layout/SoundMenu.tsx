@@ -7,15 +7,20 @@ import {
   Music2,
   Pause,
   Play,
+  Repeat,
+  SkipForward,
   SlidersHorizontal,
   Volume2,
   VolumeX,
+  Waves,
 } from 'lucide-react';
 
 import {
   getAudioSettings,
+  nextClassicalPiece,
   playSoundTestSequence,
   playUiClick,
+  setAutoRotateClassical,
   setMasterVolume,
   setMusicPlaying,
   setMusicStyle,
@@ -38,21 +43,33 @@ interface MusicOptionDef {
 
 const MUSIC_OPTIONS: readonly MusicOptionDef[] = [
   {
+    id: 'classical_cycle',
+    label: 'Ciclo Clásico',
+    subtitle: 'Alterna Nocturno y Barcarola cada ~3.5 min con crossfade',
+    icon: Repeat,
+  },
+  {
     id: 'nocturne',
     label: 'Nocturno de Cámara',
-    subtitle: 'Piano y violonchelo en Re menor',
+    subtitle: 'Piano fieltro y violonchelo en Re menor · 4/4',
     icon: Music2,
+  },
+  {
+    id: 'barcarolle',
+    label: 'Barcarola de Medianoche',
+    subtitle: 'Obra romántica ondulante en Mi menor · 6/8',
+    icon: Waves,
   },
   {
     id: 'chiptune',
     label: 'Crónica de 8-Bits',
-    subtitle: 'Caja de música retro nocturna',
+    subtitle: 'Caja de música retro de posguerra',
     icon: Gamepad2,
   },
   {
     id: 'archive',
     label: 'Archivo de Medianoche',
-    subtitle: 'Drones suaves, río y péndulo',
+    subtitle: 'Drones suaves, murmullo del río y péndulo',
     icon: Moon,
   },
   {
@@ -155,6 +172,14 @@ export function SoundMenu() {
     settings.masterVolume > 0.001 &&
     settings.musicVolume > 0.001;
 
+  const isClassicalMode =
+    settings.musicStyle === 'classical_cycle' ||
+    settings.musicStyle === 'nocturne' ||
+    settings.musicStyle === 'barcarolle';
+
+  const canNextClassical =
+    isClassicalMode && settings.musicPlaying && !settings.muted;
+
   useEffect(() => {
     if (!open) return;
 
@@ -218,6 +243,18 @@ export function SoundMenu() {
     playUiClick();
   };
 
+  const handleNextClassical = () => {
+    unlockAudio();
+    nextClassicalPiece();
+    playUiClick();
+  };
+
+  const handleToggleAutoRotate = () => {
+    unlockAudio();
+    setAutoRotateClassical(!settings.autoRotateClassical);
+    playUiClick();
+  };
+
   const handleTestEffects = () => {
     if (settings.muted) {
       setMuted(false);
@@ -238,6 +275,7 @@ export function SoundMenu() {
       <button
         ref={triggerRef}
         type="button"
+        data-tour="sound-menu-trigger"
         onClick={handleToggleOpen}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -246,7 +284,7 @@ export function SoundMenu() {
           settings.muted
             ? 'Audio silenciado · Clic para abrir consola de sonido'
             : isMusicAudible
-              ? 'Sonido y música activos · Clic para configurar'
+              ? `Sonando: ${settings.activeTrackLabel || 'En silencio'} · Clic para configurar`
               : 'Sonido activo · Clic para configurar'
         }
         className={cn(
@@ -273,7 +311,7 @@ export function SoundMenu() {
         <div
           role="dialog"
           aria-label="Menú de sonido y música"
-          className="archival-popover absolute right-0 top-[calc(100%+8px)] z-50 w-[310px] rounded-sm border border-[#c99348]/35 p-3.5 text-[#e7dcc6]"
+          className="archival-popover absolute right-0 top-[calc(100%+8px)] z-50 max-h-[calc(100vh-70px)] w-[340px] overflow-y-auto rounded-sm border border-[#c99348]/35 p-3.5 text-[#e7dcc6]"
         >
           {/* Cabecera con interruptor maestro */}
           <div className="flex items-center justify-between gap-2 pb-2.5">
@@ -315,6 +353,112 @@ export function SoundMenu() {
 
           <div className="archival-rule mb-3" />
 
+          {/* Bloque "Sonando ahora" */}
+          <div className="rounded-sm border border-[#c99348]/25 bg-[#12100e]/90 p-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="font-mono text-[10px] uppercase tracking-widest text-[#b6a78d]">
+                    Sonando ahora
+                  </span>
+                  {settings.musicStyle === 'classical_cycle' && isMusicAudible && (
+                    <span className="rounded-sm border border-[#c99348]/30 bg-[#251f18] px-1 py-0.5 font-mono text-[9px] text-[#c99348]">
+                      Ciclo
+                    </span>
+                  )}
+                </div>
+                <div className="mt-0.5 flex items-center gap-2">
+                  {isMusicAudible ? (
+                    <Disc3 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#c99348] [animation-duration:4s]" />
+                  ) : (
+                    <VolumeX className="h-3.5 w-3.5 shrink-0 text-[#b6a78d]/60" />
+                  )}
+                  <span className="truncate font-serif text-sm font-semibold text-[#f5ebd8]">
+                    {settings.activeTrackLabel || 'En silencio'}
+                  </span>
+                </div>
+              </div>
+              <MusicEqualizerBars active={isMusicAudible} />
+            </div>
+
+            <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={handleTogglePlayback}
+                disabled={settings.musicStyle === 'off'}
+                className={cn(
+                  'inline-flex items-center justify-center gap-1.5 rounded-sm border px-2 py-1.5 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-45',
+                  isMusicAudible
+                    ? 'border-[#c99348]/65 bg-[#261f16] text-[#e9c589] hover:border-[#e3b067]'
+                    : 'border-[#b6a78d]/25 bg-[#151311] text-[#e7dcc6] hover:border-[#c99348]/55 hover:text-[#c99348]',
+                )}
+              >
+                {settings.musicPlaying && settings.musicStyle !== 'off' ? (
+                  <>
+                    <Pause className="h-3 w-3 shrink-0" />
+                    <span>Pausar</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-3 w-3 shrink-0 fill-current" />
+                    <span>Reproducir</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleNextClassical}
+                disabled={!canNextClassical}
+                title={
+                  canNextClassical
+                    ? 'Cambiar suavemente entre Nocturno y Barcarola'
+                    : 'Disponible cuando suena música clásica o Ciclo Clásico'
+                }
+                className="inline-flex items-center justify-center gap-1.5 rounded-sm border border-[#b6a78d]/25 bg-[#151311] px-2 py-1.5 text-[11px] font-medium text-[#e7dcc6] transition hover:border-[#c99348]/60 hover:text-[#c99348] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <SkipForward className="h-3 w-3 shrink-0" />
+                <span>Siguiente pieza</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Interruptor: Rotar piezas clásicas automáticamente */}
+          <div className="mt-2.5 flex items-center justify-between gap-2 rounded-sm border border-[#b6a78d]/18 bg-[#12100e]/75 px-2.5 py-2">
+            <div className="min-w-0 leading-tight">
+              <span className="block text-[11px] font-medium text-[#e7dcc6]">
+                Rotar piezas clásicas automáticamente
+              </span>
+              <span className="block text-[10px] text-[#b6a78d]/75">
+                Crossfade de ~5 s cada 3.5 min
+              </span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.autoRotateClassical}
+              aria-label="Rotar piezas clásicas automáticamente"
+              onClick={handleToggleAutoRotate}
+              className={cn(
+                'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors',
+                settings.autoRotateClassical
+                  ? 'border-[#c99348]/80 bg-[#c99348]/30'
+                  : 'border-[#b6a78d]/30 bg-[#1a1714]',
+              )}
+            >
+              <span
+                className={cn(
+                  'inline-block h-3.5 w-3.5 rounded-full transition-transform',
+                  settings.autoRotateClassical
+                    ? 'translate-x-4 bg-[#e3b067]'
+                    : 'translate-x-0.5 bg-[#b6a78d]/70',
+                )}
+              />
+            </button>
+          </div>
+
+          <div className="archival-rule my-3" />
+
           {/* 3 deslizadores de volumen */}
           <div className="space-y-2.5">
             <VolumeSlider
@@ -342,7 +486,7 @@ export function SoundMenu() {
 
           <div className="archival-rule my-3" />
 
-          {/* Selector de estilo musical */}
+          {/* Selector de estilo musical (6 opciones) */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="font-mono text-[10px] uppercase tracking-widest text-[#b6a78d]">
@@ -391,7 +535,7 @@ export function SoundMenu() {
                           <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#c99348]" />
                         )}
                       </div>
-                      <p className="truncate text-[10px] text-[#b6a78d]/80">
+                      <p className="mt-0.5 text-[10px] leading-snug text-[#b6a78d]/80">
                         {option.subtitle}
                       </p>
                     </div>
@@ -403,47 +547,20 @@ export function SoundMenu() {
 
           <div className="archival-rule my-3" />
 
-          {/* Acciones: Reproducir / Pausar música + Probar efectos */}
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={handleTogglePlayback}
-              disabled={settings.musicStyle === 'off'}
-              className={cn(
-                'inline-flex items-center justify-center gap-1.5 rounded-sm border px-2.5 py-1.5 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-45',
-                isMusicAudible
-                  ? 'border-[#c99348]/65 bg-[#261f16] text-[#e9c589] hover:border-[#e3b067]'
-                  : 'border-[#b6a78d]/25 bg-[#151311] text-[#e7dcc6] hover:border-[#c99348]/55 hover:text-[#c99348]',
-              )}
-            >
-              {settings.musicPlaying && settings.musicStyle !== 'off' ? (
-                <>
-                  <Pause className="h-3.5 w-3.5 shrink-0" />
-                  <span>Pausar</span>
-                  <MusicEqualizerBars active={isMusicAudible} />
-                </>
-              ) : (
-                <>
-                  <Play className="h-3.5 w-3.5 shrink-0 fill-current" />
-                  <span>Reproducir</span>
-                </>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleTestEffects}
-              className={cn(
-                'inline-flex items-center justify-center gap-1.5 rounded-sm border px-2.5 py-1.5 text-[11px] font-medium transition',
-                isTesting
-                  ? 'border-[#c99348] bg-[#c99348]/20 text-[#f5ebd8]'
-                  : 'border-[#b6a78d]/25 bg-[#151311] text-[#e7dcc6] hover:border-[#c99348]/60 hover:text-[#c99348]',
-              )}
-            >
-              <BellRing className={cn('h-3.5 w-3.5 shrink-0', isTesting && 'animate-bounce text-[#c99348]')} />
-              <span>{isTesting ? 'Probando…' : 'Probar efectos'}</span>
-            </button>
-          </div>
+          {/* Probar efectos */}
+          <button
+            type="button"
+            onClick={handleTestEffects}
+            className={cn(
+              'inline-flex w-full items-center justify-center gap-1.5 rounded-sm border px-2.5 py-1.5 text-[11px] font-medium transition',
+              isTesting
+                ? 'border-[#c99348] bg-[#c99348]/20 text-[#f5ebd8]'
+                : 'border-[#b6a78d]/25 bg-[#151311] text-[#e7dcc6] hover:border-[#c99348]/60 hover:text-[#c99348]',
+            )}
+          >
+            <BellRing className={cn('h-3.5 w-3.5 shrink-0', isTesting && 'animate-bounce text-[#c99348]')} />
+            <span>{isTesting ? 'Probando…' : 'Probar efectos'}</span>
+          </button>
         </div>
       )}
     </div>

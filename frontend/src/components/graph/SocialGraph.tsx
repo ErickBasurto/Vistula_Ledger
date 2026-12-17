@@ -9,21 +9,32 @@ import {
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeftRight,
   Coins,
   Eye,
   Filter,
   GitCompare,
+  Landmark,
+  Lock,
   Network,
   PanelRight,
   ScrollText,
+  Wheat,
   X,
 } from 'lucide-react';
 import { useLedgerStore } from '../../store/useLedgerStore';
 import { CharacterEmblem } from '../emblems/CharacterEmblem';
 import { cn } from '../../lib/cn';
 import { playPaperRustle } from '../../lib/audio';
-import type { ActionType, CharacterDef, DebtRecord, EventRecord } from '../../types/api';
+import type {
+  ActionType,
+  CharacterDef,
+  DebtRecord,
+  DistrictDef,
+  DistrictId,
+  EventRecord,
+} from '../../types/api';
 
 const DEFAULT_WIDTH = 960;
 const DEFAULT_HEIGHT = 560;
@@ -216,7 +227,9 @@ function checkEdgeFocused(
 
 export function SocialGraph() {
   const characters = useLedgerStore((s) => s.characters);
+  const districts = useLedgerStore((s) => s.districts);
   const activeTimeline = useLedgerStore((s) => s.activeTimeline);
+  const liveDecisions = useLedgerStore((s) => s.liveDecisions);
   const setInspectedCharacter = useLedgerStore((s) => s.setInspectedCharacter);
 
   const canvasRef = useRef<HTMLDivElement | null>(null);
@@ -282,6 +295,14 @@ export function SocialGraph() {
     }
     return map;
   }, [characters]);
+
+  const districtNameById = useMemo(() => {
+    const map = new Map<DistrictId, string>();
+    for (const d of districts as DistrictDef[]) {
+      map.set(d.id, d.name);
+    }
+    return map;
+  }, [districts]);
 
   const layoutGeometry = useMemo(() => {
     const padX = Math.max(105, Math.min(130, graphWidth * 0.12));
@@ -534,6 +555,110 @@ export function SocialGraph() {
       checkEdgeFocused(edge, hoveredNodeId, hoveredEdge, selectedPair, selectedNodeId),
     );
   }, [hasAnyFocus, visibleEdges, hoveredNodeId, hoveredEdge, selectedPair, selectedNodeId]);
+
+  const hoveredNodeCard = useMemo(() => {
+    if (!hoveredNodeId) return null;
+    const node = nodes.find((n) => n.id === hoveredNodeId);
+    if (!node) return null;
+
+    const char = node.char;
+    const agentState = latestTurn?.world_state.agents[char.id] ?? null;
+    const districtId = agentState?.district ?? char.home_district;
+    const districtName = districtNameById.get(districtId) ?? districtId;
+    const zlotys = agentState?.zlotys ?? char.initial_zlotys;
+    const rations = agentState?.rations ?? char.initial_rations;
+
+    const charDebts = activeDebts.filter(
+      (d) => d.debtor_id === char.id || d.creditor_id === char.id,
+    );
+    const owedTotal = charDebts
+      .filter((d) => d.debtor_id === char.id)
+      .reduce((acc, d) => acc + d.amount, 0);
+    const creditTotal = charDebts
+      .filter((d) => d.creditor_id === char.id)
+      .reduce((acc, d) => acc + d.amount, 0);
+
+    const trustMatrix = latestTurn?.world_state.trust_matrix ?? {};
+    const trustRow = trustMatrix[char.id] ?? {};
+    const otherIds = activeCharacters.filter((c) => c.id !== char.id).map((c) => c.id);
+
+    let bestAlly: { name: string; score: number } | null = null;
+    let worstRival: { name: string; score: number } | null = null;
+    for (const otherId of otherIds) {
+      const score = trustRow[otherId] ?? 0;
+      const otherName = charById.get(otherId)?.short_name ?? otherId;
+      if (!bestAlly || score > bestAlly.score) {
+        bestAlly = { name: otherName, score };
+      }
+      if (!worstRival || score < worstRival.score) {
+        worstRival = { name: otherName, score };
+      }
+    }
+
+    const live = liveDecisions.find((d) => d.actor_id === char.id);
+    const latestCharEvent = latestTurn?.events
+      .filter((ev) => ev.event_kind === 'decision' && ev.actor_id === char.id)
+      .slice(-1)[0];
+    const excerpt =
+      live?.decision.monologue ||
+      latestCharEvent?.monologue ||
+      latestCharEvent?.resolution_text ||
+      (agentState?.last_action ? `Última acción: ${agentState.last_action}` : null) ||
+      char.quote;
+
+    const cardWidth = Math.min(276, Math.max(220, graphWidth - 24));
+    const cardHeight = 228;
+    const rightBound = isDrawerOpen
+      ? Math.max(cardWidth + 24, graphWidth - 372)
+      : graphWidth - 12;
+
+    const preferLeft = node.x > rightBound * 0.54;
+    let left = preferLeft
+      ? node.x - NODE_RADIUS - 16 - cardWidth
+      : node.x + NODE_RADIUS + 16;
+
+    left = Math.max(12, Math.min(rightBound - cardWidth, left));
+
+    const overlapsNodeX =
+      left < node.x + NODE_RADIUS + 10 && left + cardWidth > node.x - NODE_RADIUS - 10;
+
+    let top = node.y - cardHeight / 2;
+    if (overlapsNodeX) {
+      top =
+        node.y < graphHeight / 2
+          ? node.y + NODE_RADIUS + 34
+          : node.y - NODE_RADIUS - 18 - cardHeight;
+    }
+    top = Math.max(12, Math.min(graphHeight - cardHeight - 12, top));
+
+    return {
+      char,
+      agentState,
+      districtName,
+      zlotys,
+      rations,
+      owedTotal,
+      creditTotal,
+      bestAlly,
+      worstRival,
+      excerpt,
+      left,
+      top,
+      cardWidth,
+    };
+  }, [
+    hoveredNodeId,
+    nodes,
+    latestTurn,
+    districtNameById,
+    activeDebts,
+    activeCharacters,
+    charById,
+    liveDecisions,
+    graphWidth,
+    graphHeight,
+    isDrawerOpen,
+  ]);
 
   const handleSelectNode = (nodeId: string) => {
     playPaperRustle();
@@ -897,6 +1022,126 @@ export function SocialGraph() {
                 );
               })}
             </div>
+            {/* Tarjeta flotante rápida al pasar el cursor por un nodo */}
+            <AnimatePresence>
+              {hoveredNodeCard && (
+                <motion.div
+                  key={`graph-hover-${hoveredNodeCard.char.id}`}
+                  initial={{ opacity: 0, scale: 0.96 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.96 }}
+                  transition={{ duration: 0.14 }}
+                  style={{
+                    left: `${hoveredNodeCard.left}px`,
+                    top: `${hoveredNodeCard.top}px`,
+                    width: `${hoveredNodeCard.cardWidth}px`,
+                  }}
+                  className="pointer-events-none absolute z-30 rounded-md border border-[#c99348]/45 bg-[#0e1218]/96 p-3 text-left shadow-[0_18px_42px_rgba(0,0,0,0.85)] backdrop-blur-md"
+                >
+                  <div className="flex items-start justify-between gap-2 border-b border-[#b6a78d]/15 pb-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <CharacterEmblem
+                        characterId={hoveredNodeCard.char.id}
+                        isChaos={hoveredNodeCard.char.is_chaos}
+                        size={28}
+                      />
+                      <div className="min-w-0">
+                        <div className="truncate font-serif text-sm font-semibold text-[#f3e6cf]">
+                          {hoveredNodeCard.char.name}
+                        </div>
+                        <div className="truncate text-[11px] text-[#b6a78d]">
+                          {hoveredNodeCard.char.role}
+                        </div>
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded border border-[#b6a78d]/25 bg-[#171b23] px-1.5 py-0.5 font-mono text-[9.5px] text-[#d8cbb4]">
+                      {hoveredNodeCard.districtName}
+                    </span>
+                  </div>
+
+                  <div className="mt-1.5 truncate font-mono text-[10px] text-[#c99348]">
+                    {hoveredNodeCard.char.ethical_doctrine}
+                  </div>
+
+                  <div className="mt-2 grid grid-cols-3 gap-1.5 font-mono text-[10.5px]">
+                    <div className="rounded border border-[#b6a78d]/15 bg-[#131821] px-1.5 py-1">
+                      <div className="flex items-center gap-1 text-[9px] uppercase text-[#b6a78d]/75">
+                        <Coins className="h-2.5 w-2.5 text-[#c99348]" />
+                        Złotys
+                      </div>
+                      <div className="font-semibold tabular-nums text-[#f2dfb7]">
+                        {hoveredNodeCard.zlotys} zł
+                      </div>
+                    </div>
+                    <div className="rounded border border-[#b6a78d]/15 bg-[#131821] px-1.5 py-1">
+                      <div className="flex items-center gap-1 text-[9px] uppercase text-[#b6a78d]/75">
+                        <Wheat className="h-2.5 w-2.5 text-emerald-400" />
+                        Pan
+                      </div>
+                      <div
+                        className={cn(
+                          'font-semibold tabular-nums',
+                          hoveredNodeCard.rations <= 0 ? 'text-rose-300' : 'text-emerald-200',
+                        )}
+                      >
+                        {hoveredNodeCard.rations} rac.
+                      </div>
+                    </div>
+                    <div className="rounded border border-[#b6a78d]/15 bg-[#131821] px-1.5 py-1">
+                      <div className="flex items-center gap-1 text-[9px] uppercase text-[#b6a78d]/75">
+                        <Landmark className="h-2.5 w-2.5 text-amber-300" />
+                        Deuda
+                      </div>
+                      <div className="font-semibold tabular-nums text-amber-200">
+                        {hoveredNodeCard.owedTotal > 0
+                          ? `${hoveredNodeCard.owedTotal} zł`
+                          : hoveredNodeCard.creditTotal > 0
+                            ? `+${hoveredNodeCard.creditTotal} zł`
+                            : '0 zł'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-2 flex items-center justify-between gap-2 font-mono text-[10px]">
+                    <span className="text-[#b6a78d]/80">Secreto:</span>
+                    {hoveredNodeCard.agentState?.secret_revealed ? (
+                      <span className="inline-flex items-center gap-1 rounded border border-rose-400/50 bg-rose-950/60 px-1.5 py-0.5 text-rose-200">
+                        <AlertTriangle className="h-2.5 w-2.5" />
+                        Expuesto
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 rounded border border-[#b6a78d]/25 bg-[#161a22] px-1.5 py-0.5 text-[#b6a78d]">
+                        <Lock className="h-2.5 w-2.5" />
+                        Oculto
+                      </span>
+                    )}
+                  </div>
+
+                  {(hoveredNodeCard.bestAlly || hoveredNodeCard.worstRival) && (
+                    <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-[#b6a78d]/12 pt-1.5 font-mono text-[9.5px]">
+                      {hoveredNodeCard.bestAlly && (
+                        <span className="truncate text-emerald-300">
+                          Aliado: {hoveredNodeCard.bestAlly.name} (
+                          {formatTrustSigned(hoveredNodeCard.bestAlly.score)})
+                        </span>
+                      )}
+                      {hoveredNodeCard.worstRival && (
+                        <span className="truncate text-rose-300">
+                          Rival: {hoveredNodeCard.worstRival.name} (
+                          {formatTrustSigned(hoveredNodeCard.worstRival.score)})
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {hoveredNodeCard.excerpt && (
+                    <p className="mt-2 line-clamp-2 border-l-2 border-[#c99348]/45 pl-2 font-serif text-[12px] italic leading-snug text-[#d9ceb8]">
+                      «{hoveredNodeCard.excerpt}»
+                    </p>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
           </>
         )}
 

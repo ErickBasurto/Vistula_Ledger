@@ -396,6 +396,10 @@ def test_block_7_fastapi_endpoints() -> None:
         r_health = client.get("/api/health")
         assert r_health.status_code == 200, r_health.text
         health_data = r_health.json()
+        expected_version = (ROOT_DIR / "VERSION").read_text(encoding="utf-8").strip()
+        assert health_data["version"] == expected_version, (
+            f"Versión inesperada en /api/health: {health_data.get('version')} != {expected_version}"
+        )
         assert health_data["db_ok"] is True
 
         r_chars = client.get("/api/characters")

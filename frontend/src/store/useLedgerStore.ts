@@ -36,9 +36,16 @@ import type {
 export type ActiveView = 'gallery' | 'workspace';
 export type StageTab = 'map' | 'graph' | 'archive';
 export type ShutdownState = 'idle' | 'confirming' | 'shutting_down' | 'closed';
-export type DrawerKind = 'none' | 'ukaz' | 'chronicle' | 'inspector' | 'archive';
+export type DrawerKind = 'none' | 'ukaz' | 'chronicle' | 'inspector' | 'archive' | 'census';
+
+export interface ChroniclePresetFilter {
+  turn?: string;
+  character?: string;
+  action?: string;
+}
 
 const TUTORIAL_SEEN_KEY = 'vistula_ledger_tutorial_seen_v1';
+const TUTORIAL_MAX_STEP = 8;
 
 function readTutorialSeen(): boolean {
   try {
@@ -112,6 +119,11 @@ export interface LedgerStoreState {
   tutorialOpen: boolean;
   tutorialStep: number;
   tutorialCompleted: boolean;
+  changelogOpen: boolean;
+  dispatchCollapsed: boolean;
+  replayBubblesNonce: number;
+  keepBubblesVisible: boolean;
+  chroniclePresetFilter: ChroniclePresetFilter | null;
   isRunningTurn: boolean;
   thinkingAgents: string[];
   liveDecisions: Array<AgentDecisionResult & { turn_number?: number }>;
@@ -156,6 +168,15 @@ export interface LedgerStoreState {
   nextTutorialStep: () => void;
   prevTutorialStep: () => void;
   closeTutorial: (markSeen?: boolean) => void;
+  openChangelog: () => void;
+  closeChangelog: () => void;
+  toggleDispatchCollapsed: () => void;
+  setDispatchCollapsed: (collapsed: boolean) => void;
+  triggerReplayBubbles: () => void;
+  toggleKeepBubblesVisible: () => void;
+  openChronicleFiltered: (filter: ChroniclePresetFilter) => void;
+  clearChroniclePresetFilter: () => void;
+  selectAdjacentCharacter: (direction: -1 | 1) => void;
   setInspectedCharacter: (characterId: string | null) => void;
   setInspectedDistrict: (districtId: DistrictId | null) => void;
   clearError: () => void;
@@ -179,6 +200,11 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
   tutorialOpen: false,
   tutorialStep: 0,
   tutorialCompleted: readTutorialSeen(),
+  changelogOpen: false,
+  dispatchCollapsed: false,
+  replayBubblesNonce: 0,
+  keepBubblesVisible: false,
+  chroniclePresetFilter: null,
   isRunningTurn: false,
   thinkingAgents: [],
   liveDecisions: [],
@@ -845,20 +871,20 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
     playPaperFlip();
     set({
       tutorialOpen: true,
-      tutorialStep: Math.max(0, Math.min(5, startStep)),
+      tutorialStep: Math.max(0, Math.min(TUTORIAL_MAX_STEP, startStep)),
       activeDrawer: 'none',
     });
   },
 
   setTutorialStep: (step: number) => {
     playPaperFlip();
-    set({ tutorialStep: Math.max(0, Math.min(5, step)) });
+    set({ tutorialStep: Math.max(0, Math.min(TUTORIAL_MAX_STEP, step)) });
   },
 
   nextTutorialStep: () => {
     playPaperFlip();
     const current = get().tutorialStep;
-    if (current >= 5) {
+    if (current >= TUTORIAL_MAX_STEP) {
       writeTutorialSeen(true);
       set({ tutorialOpen: false, tutorialCompleted: true, tutorialStep: 0 });
       return;
@@ -879,6 +905,73 @@ export const useLedgerStore = create<LedgerStoreState>((set, get) => ({
       tutorialOpen: false,
       tutorialCompleted: markSeen ? true : state.tutorialCompleted,
       tutorialStep: 0,
+    }));
+  },
+
+  openChangelog: () => {
+    playPaperFlip();
+    set({ changelogOpen: true });
+  },
+
+  closeChangelog: () => {
+    set({ changelogOpen: false });
+  },
+
+  toggleDispatchCollapsed: () => {
+    set((state) => ({ dispatchCollapsed: !state.dispatchCollapsed }));
+  },
+
+  setDispatchCollapsed: (collapsed: boolean) => {
+    set({ dispatchCollapsed: collapsed });
+  },
+
+  triggerReplayBubbles: () => {
+    playPaperFlip();
+    set((state) => ({ replayBubblesNonce: state.replayBubblesNonce + 1 }));
+  },
+
+  toggleKeepBubblesVisible: () => {
+    set((state) => ({ keepBubblesVisible: !state.keepBubblesVisible }));
+  },
+
+  openChronicleFiltered: (filter: ChroniclePresetFilter) => {
+    playDrawerToggle();
+    set({
+      chroniclePresetFilter: filter,
+      activeDrawer: 'chronicle',
+    });
+  },
+
+  clearChroniclePresetFilter: () => {
+    set({ chroniclePresetFilter: null });
+  },
+
+  selectAdjacentCharacter: (direction: -1 | 1) => {
+    const { activeTimeline, selectedCharacterId, characters } = get();
+    if (!activeTimeline || activeTimeline.active_character_ids.length === 0) return;
+
+    const activeIds = activeTimeline.active_character_ids;
+    const currentIdx = selectedCharacterId ? activeIds.indexOf(selectedCharacterId) : -1;
+    const nextIdx =
+      currentIdx === -1
+        ? direction > 0
+          ? 0
+          : activeIds.length - 1
+        : (currentIdx + direction + activeIds.length) % activeIds.length;
+    const nextCharId = activeIds[nextIdx];
+    const latestTurn =
+      activeTimeline.turns.length > 0
+        ? activeTimeline.turns[activeTimeline.turns.length - 1]
+        : null;
+    const charDef = characters.find((c) => c.id === nextCharId);
+    const nextDistrictId =
+      latestTurn?.world_state.agents[nextCharId]?.district ?? charDef?.home_district ?? null;
+
+    playDistrictSelect();
+    set((state) => ({
+      selectedCharacterId: nextCharId,
+      selectedDistrictId: nextDistrictId ?? state.selectedDistrictId,
+      inspectedDistrictId: nextDistrictId ?? state.inspectedDistrictId,
     }));
   },
 

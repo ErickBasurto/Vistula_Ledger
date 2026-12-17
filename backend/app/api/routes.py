@@ -59,6 +59,7 @@ from app.models.schemas import (
     TurnStreamRequest,
     UpdateTimelineRequest,
     WorldState,
+    read_app_version,
 )
 
 router = APIRouter(prefix="/api")
@@ -133,6 +134,7 @@ async def get_health(request: Request) -> HealthResponse:
     default_model = pick_default_model(models)
     status = "ok" if db_ok else "degraded"
     return HealthResponse(
+        version=read_app_version(),
         status=status,
         db_ok=db_ok,
         ollama_online=ollama_online,

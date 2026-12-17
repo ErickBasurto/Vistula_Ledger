@@ -1,4 +1,4 @@
-# Vistula Ledger
+# Vistula Ledger · `v1.0.0`
 
 Simulador autónomo de economía de escasez, teoría de juegos multi-agente y narrativa histórica emergente a orillas del río Vístula.
 
@@ -10,7 +10,7 @@ Simulador autónomo de economía de escasez, teoría de juegos multi-agente y na
 
 **Vistula Ledger** es un laboratorio interactivo de decisiones humanas bajo presión económica y social. En una ciudad portuaria polaca azotada por la inflación del pan y la escasez de raciones, seleccionas entre **4 y 8 personajes activos** de un elenco de **16 figuras** con doctrinas éticas opuestas, secretos ocultos y sesgos psicológicos propios.
 
-Cada personaje está impulsado por un modelo de lenguaje local (**Ollama** con `qwen2.5:7b` o `qwen3:8b`) o por un motor de respaldo determinista si trabajas sin conexión. Turno a turno, los agentes observan los precios, sus raciones, sus deudas y su nivel de confianza mutua para decidir si **trabajar, comerciar, prestar, compartir, robar, delatar, observar o predicar/agitar**. Tú actúas como cronista y autoridad: puedes emitir decretos **Ukaz**, bifurcar la historia en líneas temporales paralelas y comparar cómo un pequeño cambio altera el destino de la ciudad.
+Cada personaje está impulsado por un modelo de lenguaje local (**Ollama** con `qwen2.5:7b` o `qwen3:8b` detectados en `127.0.0.1:11434`) o por un motor de respaldo determinista si trabajas sin conexión. Turno a turno, los agentes observan los precios, sus raciones, sus deudas y su nivel de confianza mutua para decidir si **trabajar, comerciar, prestar, compartir, robar, delatar, observar o predicar/agitar**. Tú actúas como cronista y autoridad: puedes emitir decretos **Ukaz**, bifurcar la historia en líneas temporales paralelas y comparar cómo un pequeño cambio altera el destino de la ciudad.
 
 ---
 
@@ -21,7 +21,7 @@ No necesitas abrir consolas manualmente para usar la aplicación en Windows:
 1. Haz doble clic en `iniciar_vistula.bat` desde cualquier carpeta (incluso si la ruta contiene espacios).
 2. El lanzador verifica automáticamente:
    - Si falta el compilado del frontend (`frontend\dist\index.html`), ejecuta `npm --prefix frontend run build`.
-   - Comprueba si **Ollama** está escuchando en el puerto `11434`; si no lo está, inicia `ollama serve` en segundo plano.
+   - Comprueba si **Ollama** está escuchando en `http://127.0.0.1:11434/api/tags` (con detección real de modelos disponibles como `qwen2.5:7b` y `qwen3:8b`); si no responde, inicia `ollama serve` en segundo plano.
    - Levanta el servidor FastAPI (`uvicorn`) de forma oculta en `http://127.0.0.1:4173`.
    - Espera a que `/api/health` responda `200 OK` y abre **Google Chrome** (o **Microsoft Edge** como respaldo) en modo aplicación limpia (`--app=http://127.0.0.1:4173`, sin barra de direcciones ni pestañas).
 
@@ -31,13 +31,13 @@ Cuando termines tu sesión, puedes cerrar la ventana usando el botón **«Cerrar
 
 1. Envía `POST /api/system/shutdown` al backend para descargar los modelos activos de la memoria de video (**VRAM**) y ejecutar un *checkpoint* del modo **WAL** de SQLite.
 2. Detiene el proceso exacto de `uvicorn` usando el PID registrado en `%TEMP%\vistula_ledger_uvicorn.pid`.
-3. Finaliza `ollama.exe` y `ollama app.exe` para garantizar **cero procesos residuales en segundo plano** y la liberación total de tu GPU.
+3. Finaliza `ollama.exe` y `ollama app.exe` y limpia los archivos temporales para garantizar **cero procesos residuales en segundo plano** y la liberación total de tu GPU.
 
 ---
 
-### 🎭 Elenco de 16 personajes e interruptor «Caos Extra»
+### 🎭 Elenco de 16 personajes, Bloque 5 «Caos Extra» y 4 escenarios
 
-El catálogo reúne **16 personajes** distribuidos en **5 bloques doctrinales**:
+El catálogo reúne **16 personajes** distribuidos en **5 bloques doctrinales** y **4 escenarios iniciales** cuyas tarjetas de selección se muestran al completo sin recorte:
 
 - 🏛️ **Autoridad** (`autoridad`): guardianes del orden institucional, la recaudación y la disciplina cívica.
 - ⚖️ **Mercado** (`mercado`): comerciantes, prestamistas y operadores económicos guiados por la ganancia, el crédito y el cálculo de riesgo.
@@ -49,28 +49,42 @@ El catálogo reúne **16 personajes** distribuidos en **5 bloques doctrinales**:
 
 ---
 
-### 🗺️ Mapa del Vístula, grafo social y bitácora en vivo
+### 🖥️ Inmersión en la mesa de mando (`v1.0.0`)
 
-La interfaz principal organiza la simulación en paneles sincronizados turno a turno:
+La mesa de mando opera a pantalla completa (`h-screen overflow-hidden`) con paneles sincronizados, *drawers* exclusivos y navegación por teclado:
 
-- **🗺️ Mapa de los 7 distritos del Vístula:** Muestra en tiempo real la ubicación de cada personaje entre **Stocznia** (`stocznia`), **Rynek** (`rynek`), **Ratusz** (`ratusz`), **Kamienice** (`kamienice`), **Cisne Negro** (`cisne_negro`), **Kościół** (`kosciol`) y **Poddasze** (`poddasze`).
-- **🕸️ Grafo social asimétrico:** Representa la matriz de confianza dirigida entre personajes (`[-100, +100]`). Que un personaje confíe en otro no significa que el sentimiento sea recíproco; las alianzas, préstamos, robos y delaciones modifican cada flecha con variación máxima de `[-25, +25]` por turno.
-- **📡 Bitácora en vivo (SSE):** Durante la ejecución de cada turno, verás aparecer en tiempo real el pensamiento interno (*monólogo*) y la acción elegida por cada agente conforme el servidor transmite los eventos progresivos (`agent_thinking`, `agent_decision`, `turn_resolved`).
+- **🗺️ Mapa Táctico de los 7 distritos del Vístula:** Ilustraciones arquitectónicas de alto contraste para **Stocznia** (`stocznia`), **Rynek** (`rynek`), **Ratusz** (`ratusz`), **Kamienice** (`kamienice`), **Cisne Negro** (`cisne_negro`), **Kościół** (`kosciol`) y **Poddasze** (`poddasze`), con **burbujas flotantes de acción** sobre los personajes durante cada turno y **vistas previas (*hover cards*)** al pasar el cursor.
+- **🕸️ Grafo social asimétrico:** Representa la matriz de confianza dirigida entre personajes (`[-100, +100]`) con **vistas previas (*hover cards*)** detalladas y flechas de alto contraste cuya variación está acotada a `[-25, +25]` por turno.
+- **📋 Censo Rápido (`P`):** Abre una vista condensada del estado material, moral, sospecha y ubicación de todos los agentes activos.
+- **📰 Boletín del Vístula:** Síntesis editorial inmediata de los acontecimientos clave, precios y tensiones tras resolver cada turno.
+- **🔎 Inspector (`I` con `←` / `→`):** Expediente individual del personaje seleccionado (doctrina, biografía, citas, secreto privado, relaciones y deudas), navegable con las teclas **`←`** y **`→`**.
+- **⚡ Decretos *Ukaz* (`U`):** Promulgación de decretos de autoridad (`escasez`, `impuesto`, `rumor`, `amnistia`, `racion_extra`) con intensidad `1` a `3` y objetivo opcional.
+- **📡 Crónica (`C`):** Bitácora en vivo por SSE (`agent_thinking`, `agent_decision`, `turn_resolved`) y registro histórico de monólogos y resoluciones.
+- **🗄️ Archivo y Bifurcaciones (`R`):** Selector de partidas guardadas en SQLite, creación de ramas paralelas (`forked_from_turn`), comparador gráfico alineado y exportación a Markdown (`.md`).
+- **🎓 Tutorial guiado de 9 pasos:** Recorrido interactivo paso a paso por el mapa, el grafo, los *drawers*, los decretos *Ukaz* y las bifurcaciones, reactivable desde la barra superior.
 
 ---
 
-### 📜 Decretos *Ukaz*, líneas temporales y exportación
+### 🎵 Suite de audio y música procedural (Web Audio)
 
-- **⚡ Emisión de decretos *Ukaz*:** Antes de resolver un turno puedes promulgar decretos de autoridad que alteran las reglas de la ciudad durante varios turnos (con intensidad `1` a `3` y objetivo opcional):
-  - `escasez`: agrava la carestía y presiona el precio del pan.
-  - `impuesto`: detrae riqueza de los agentes o de un objetivo específico.
-  - `rumor`: incrementa la sospecha y erosiona la confianza social.
-  - `amnistia`: reduce tensiones y alivia la sospecha acumulada.
-  - `racion_extra`: inyecta raciones adicionales para contener una crisis humanitaria.
-- **💾 Guardado y carga automática:** Todas las líneas temporales, turnos, estados del mundo y eventos quedan persistidos automáticamente en la base de datos SQLite local; puedes retomar cualquier partida guardada desde el selector de líneas temporales.
-- **🌿 Bifurcación (*Fork*) de líneas temporales:** Selecciona cualquier turno pasado de una partida para crear una **rama hija** (`forked_from_turn`). A partir de ese punto puedes cambiar el modelo, emitir un *Ukaz* distinto o dejar que el determinismo evolucione por otra vía.
-- **📊 Comparación gráfica:** Enfrenta la línea temporal base contra una rama bifurcada para visualizar series alineadas desde el turno común de bifurcación (`common_fork_turn`): precio del pan, reserva de alimentos, confianza promedio, tensión urbana, criminalidad, secretos revelados, índice de Gini y moral media.
-- **📝 Exportación en Markdown:** Descarga en cualquier momento la crónica completa de una línea temporal en formato `.md`, incluyendo metadatos, reparto, secretos revelados y el registro detallado de cada turno.
+El motor de sonido integrado funciona de forma completamente local mediante **Web Audio API**, protegido por un **compresor maestro** para equilibrar volúmenes y transiciones:
+
+- **🔊 Más de 12 efectos de sonido sintetizados:** retroalimentación táctil para turnos, acciones económicas, robos, delaciones, decretos *Ukaz*, bifurcaciones y alertas de interfaz.
+- **🎼 5 estilos musicales seleccionables desde el menú de sonido:**
+  - **Ciclo Clásico:** rotación automática entre *Nocturno de Cámara* y *Barcarola de Medianoche* con *crossfade* suave de ~5 segundos.
+  - **Nocturno de Cámara:** composición procedural en Re menor de cámara.
+  - **Barcarola de Medianoche:** composición procedural en Mi menor en compás 6/8.
+  - **Crónica de 8-Bits:** arreglo *chiptune* melódico de época retro.
+  - **Archivo de Medianoche:** textura ambiental nocturna pensada para lectura prolongada de crónicas.
+
+---
+
+### 🏷️ Versionado único y Novedades (`v1.0.0`)
+
+- **Fuente única de verdad:** El archivo [`VERSION`](VERSION) en la raíz fija `1.0.0` y alimenta simultáneamente a FastAPI (`GET /api/health` → `version`), `frontend/package.json`, el modal **Novedades** dentro de la interfaz (etiqueta `Vistula Ledger · v1.0.0`) y las aserciones de `scripts/smoke_test.py`.
+- **Política SemVer y registro:** Consulta [`CHANGELOG.md`](CHANGELOG.md) para el historial de cambios y [`AGENTS.md`](AGENTS.md) para las reglas obligatorias de versionado (`PATCH`, `MINOR`, `MAJOR`).
+- **Resumen de versiones:**
+  - **`v1.0.0` (2026-12-16):** Lanzamiento estable con mesa de mando a pantalla completa, tutorial de 9 pasos, burbujas flotantes y *hover cards* en mapa/grafo, Censo Rápido (`P`), Boletín del Vístula, navegación `←`/`→` en Inspector (`I`), suite Web Audio con Ciclo Clásico y versionado único en `VERSION`.
 
 ---
 
@@ -89,7 +103,7 @@ Cada turno opera sobre un `WorldState` determinista que modela una economía cer
 | **Tensión y moral** | `city_tension`, `morale`, `suspicion` | La criminalidad (`robar`), las delaciones (`delatar`), la agitación (`predicar_agitar`) y la inflación elevan `city_tension`, afectando las decisiones futuras. |
 | **Desigualdad (Gini)** | `gini_wealth` | Calcula en cada `TurnMetrics` el coeficiente de Gini sobre la riqueza de los agentes activos para cuantificar la concentración económica. |
 
-El motor de resolución garantiza **determinismo estricto por semilla** (`seed`): con una misma semilla, escenario inicial y secuencia de decisiones/decretos, el estado inicial, los secretos asignados, los precios, las reservas, las métricas y la matriz de confianza evolucionan de forma idéntica. La matriz de confianza dirigida (`trust_matrix`) está acotada globalmente a `[-100, +100]` y cada variación por turno está limitada al intervalo `[-25, +25]`.
+El motor de resolución de **3 fases** garantiza **determinismo estricto por semilla** (`seed`): con una misma semilla, escenario inicial y secuencia de decisiones/decretos, el estado inicial, los secretos asignados, los precios, las reservas, las métricas y la matriz de confianza evolucionan de forma idéntica. La matriz de confianza dirigida (`trust_matrix`) está acotada globalmente a `[-100, +100]` y cada variación por turno está limitada al intervalo `[-25, +25]`.
 
 ---
 
@@ -110,17 +124,18 @@ Vistula Ledger modela un **juego bayesiano iterado de información asimétrica**
 
 ### ⚡ Arquitectura asíncrona FastAPI + Ollama
 
-El backend (`backend/app`) combina **FastAPI**, **httpx** asíncrono y **Pydantic v2** para orquestar la deliberación concurrente de agentes contra Ollama:
+El backend (`backend/app`) combina **FastAPI**, **httpx** asíncrono y **Pydantic v2** para orquestar la deliberación concurrente de agentes contra Ollama en `127.0.0.1:11434`:
 
 1. **JSON Schema dinámico en `format`:** Antes de invocar a Ollama, se construye un JSON Schema específico para el turno actual usando `Enum` dinámicos derivados de los personajes activos (`target_id`) y los 7 distritos (`target_district`), además de los 8 valores válidos de `ActionType` (`action_type`), límites numéricos de `amount` (`0..20`) y longitudes de `monologue` y `reasoning_tag`.
 2. **Estrategia de triple capa JSON en `OllamaClient`:**
    - **Capa 1 (Schema estricto):** Petición a `/api/chat` con `format` como JSON Schema estricto y validación directa contra `TurnDecision`.
    - **Capa 2 (Reparación / JSON relajado):** Si la respuesta viene malformada, envuelta en texto/markdown o falla la validación semántica, se intenta extracción/reparación de JSON y un segundo intento de formato estructurado.
    - **Capa 3 (Fallback determinista):** Si Ollama está caído, excede el tiempo límite o persiste en JSON inválido tras las dos primeras capas, el sistema nunca lanza una excepción no controlada: genera una `TurnDecision` determinista coherente con la doctrina, el estado económico y los sesgos del personaje, marcando `fallback_used=True` y registrando `error_note`.
-3. **Streaming SSE progresivo:** El endpoint de resolución de turno emite eventos Server-Sent Events tipados (`turn_start`, `agent_thinking`, `agent_decision`, `turn_resolved`, `turn_error`) para actualizar la interfaz conforme responde cada agente sin bloquear al usuario.
-4. **Control de concurrencia (`Semaphore` adaptable):** El cliente detecta el tamaño de parámetros del modelo (`OllamaModelInfo.is_heavy`); utiliza concurrencia de **2 agentes simultáneos** para modelos ligeros (`< 12B`, como `qwen2.5:7b` y `qwen3:8b`) y reduce automáticamente el semáforo a **1 petición concurrente** para modelos pesados (`>= 12B`) con el fin de evitar saturación de VRAM.
+3. **Streaming SSE progresivo:** El endpoint `POST /api/timelines/{timeline_id}/turn/stream` emite eventos Server-Sent Events tipados (`turn_start`, `agent_thinking`, `agent_decision`, `turn_resolved`, `turn_error`) para actualizar la interfaz en tiempo real conforme responde cada agente.
+4. **Control de concurrencia (`Semaphore` adaptable):** El cliente detecta el tamaño de parámetros de los modelos reales instalados en `127.0.0.1:11434` (`OllamaModelInfo.is_heavy`); utiliza concurrencia de **2 agentes simultáneos** para modelos ligeros (`< 12B`, como `qwen2.5:7b` y `qwen3:8b`) y reduce automáticamente el semáforo a **1 petición concurrente** para modelos pesados (`>= 12B`) para evitar saturación de VRAM.
 5. **Desactivación de `think` en modelos `qwen3*`:** Cuando el identificador del modelo comienza por `qwen3`, se envía explícitamente la opción para desactivar la cadena de pensamiento extendida (`think: false`), reduciendo latencia por turno y evitando que bloques `<think>` contaminen la salida JSON estructurada.
-6. **Memoria piramidal (~700–900 tokens por agente):** El prompt de cada agente se compacta en capas jerárquicas (núcleo doctrinal invariante + estado cuantitativo propio + relaciones de confianza inmediatas + decretos activos + resumen del último turno e hitos/frases de apertura recientes para evitar repeticiones), manteniendo el contexto acotado para inferencia local rápida.
+6. **Memoria piramidal (~700–900 tokens por agente):** El prompt de cada agente se compacta en capas jerárquicas (núcleo doctrinal invariante + estado cuantitativo propio + relaciones de confianza inmediatas + decretos activos + resumen del último turno e hitos/frases de apertura recientes para evitar repeticiones).
+7. **Salud y versionado único:** `app.main:APP_VERSION` y `GET /api/health` (`HealthResponse.version`) consumen directamente `read_app_version()` desde `VERSION`.
 
 ---
 
@@ -142,6 +157,9 @@ La persistencia local usa **SQLite** mediante `aiosqlite` en modo **Write-Ahead 
 
 ```text
 Vistula_Ledger/
+├── VERSION                      # Fuente única de verdad de versión (1.0.0)
+├── CHANGELOG.md                 # Historial de cambios Keep a Changelog + SemVer
+├── AGENTS.md                    # Reglas vinculantes de versionado y créditos
 ├── iniciar_vistula.bat          # Lanzador autónomo Windows (build, Ollama, uvicorn, app mode, limpieza)
 ├── README.md                    # Manual de uso y documentación técnica
 ├── scripts/
@@ -149,21 +167,21 @@ Vistula_Ledger/
 ├── backend/
 │   ├── requirements.txt         # Dependencias Python (FastAPI, Pydantic, aiosqlite, httpx, uvicorn)
 │   └── app/
-│       ├── main.py              # App FastAPI, rutas /api/*, SSE y servicio estático de frontend/dist
-│       ├── api/                 # Routers / endpoints REST y streaming SSE
+│       ├── main.py              # App FastAPI (version=APP_VERSION), rutas /api/* y SPA frontend/dist
+│       ├── api/                 # Routers / endpoints REST, /api/health y streaming SSE
 │       ├── data/                # Catálogo de 16 personajes, 7 distritos y 4 escenarios
 │       ├── db/                  # Conexión SQLite WAL, CRUD de timelines, bifurcación y exportación
 │       ├── engine/              # Árbitro determinista, economía, métricas y fallback
 │       ├── llm/                 # Cliente Ollama, schemas dinámicos, memoria piramidal y triple capa JSON
 │       └── models/
-│           └── schemas.py       # Contratos Pydantic compartidos
+│           └── schemas.py       # Contratos Pydantic compartidos y read_app_version()
 └── frontend/
     ├── package.json             # Dependencias React 19, Vite, Tailwind v4, D3, Recharts, Zustand
     ├── vite.config.ts           # Configuración de Vite y proxy de desarrollo
     └── src/
         ├── types/
         │   └── api.ts           # Contratos TypeScript sincronizados con schemas.py
-        └── ...                  # Vistas, mapa del Vístula, grafo social, bitácora y comparador
+        └── ...                  # Mesa de mando, mapa táctico, grafo social, audio Web Audio y drawers
 ```
 
 ---
@@ -202,7 +220,7 @@ npm --prefix frontend run dev
 
 #### Pruebas automatizadas offline (`smoke_test.py`)
 
-Para verificar catálogo, determinismo, límites de confianza, SQLite WAL, bifurcación, exportación Markdown, triple capa JSON y endpoints FastAPI sin necesidad de tener Ollama en ejecución:
+Para verificar catálogo, determinismo, límites de confianza, SQLite WAL, bifurcación, exportación Markdown, triple capa JSON, versión en `/api/health` y endpoints FastAPI sin necesidad de tener Ollama en ejecución:
 
 ```powershell
 backend\.venv\Scripts\python.exe scripts/smoke_test.py

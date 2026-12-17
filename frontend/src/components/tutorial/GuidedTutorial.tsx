@@ -14,42 +14,59 @@ interface TutorialStepDef {
 const TUTORIAL_STEPS: TutorialStepDef[] = [
   {
     targetSelector: '[data-tour="hud-metrics"]',
-    title: '1. El pulso de la ciudad',
+    title: '1. Equilibrio Económico',
     description:
-      'Vigila el precio del pan, la reserva municipal de raciones y la tensión urbana. Si el pan se dispara o la tensión supera el 70 %, se multiplican los robos y las delaciones.',
+      'Vigila el precio del pan, la reserva municipal de raciones y la tensión urbana. Si el pan se dispara o la tensión supera el 70 %, aumentan los robos y las delaciones.',
   },
   {
     targetSelector: '[data-tour="district-map"]',
-    title: '2. El Mapa Táctico',
+    title: '2. Mapa Táctico y Burbujas',
     description:
-      'Observa dónde se mueve cada habitante por los 7 distritos de Gdansk. Haz clic en cualquier distrito o ficha de personaje para abrir su Inspector con detalle completo.',
+      'Observa cómo se desplazan los habitantes por los 7 distritos de Gdansk. Pasa el cursor sobre cada ficha para ver su tarjeta rápida y sigue sus burbujas flotantes de acción.',
     stageTab: 'map',
   },
   {
-    targetSelector: '[data-tour="advance-turn"]',
-    title: '3. Avanzar Turno',
+    targetSelector: '[data-tour="btn-census"]',
+    title: '3. Censo Rápido e Inspector',
     description:
-      'Pulsa este botón para que los personajes deliberen en paralelo usando IA local (Ollama) y revelen en vivo sus decisiones y monólogo interior.',
+      'Pulsa Censo (P) para comparar riqueza, deuda, moral y sospecha de todo el elenco de golpe, o abre el Inspector (I) y navega entre expedientes con ← y →.',
+  },
+  {
+    targetSelector: '[data-tour="advance-turn"]',
+    title: '4. Avanzar Turno',
+    description:
+      'Ejecuta el siguiente turno para que todos los habitantes deliberen en paralelo con Ollama local y revelen en vivo sus decisiones y monólogo interior.',
   },
   {
     targetSelector: '[data-tour="btn-ukaz"]',
-    title: '4. Decretos Ukaz',
+    title: '5. Decretos Ukaz',
     description:
-      'Interviene el curso de la crisis promulgando decretos de escasez, tributos extraordinarios, campañas de rumores, amnistía o raciones de emergencia.',
+      'Interviene el curso de la crisis promulgando decretos (U) de escasez, impuestos, rumores, amnistía o raciones de emergencia.',
   },
   {
     targetSelector: '[data-tour="tab-graph"]',
-    title: '5. Grafo Social y Crónica',
+    title: '6. Grafo Social',
     description:
-      'En el Grafo Social distingues alianzas reales de traiciones asimétricas (A→B ≠ B→A). Y en Crónica (C) lees los pensamientos completos de cada turno.',
+      'Distingue alianzas reales de traiciones asimétricas (A→B ≠ B→A). Pasa el cursor sobre nodos y aristas para inspeccionar cada vínculo.',
     stageTab: 'graph',
   },
   {
-    targetSelector: '[data-tour="tab-archive"]',
-    title: '6. Archivo y Bifurcaciones',
+    targetSelector: '[data-tour="turn-dispatch"]',
+    title: '7. Boletín del Vístula y Crónica',
     description:
-      'Guarda hitos históricos, compara métricas entre dos líneas temporales, bifurca la historia desde cualquier turno y exporta el expediente completo en Markdown.',
+      'Consulta la síntesis inmediata de cada turno en el Boletín del Vístula y despliega la Crónica (C) para leer los monólogos y eventos completos.',
+  },
+  {
+    targetSelector: '[data-tour="tab-archive"]',
+    title: '8. Archivo y Bifurcaciones',
+    description:
+      'Analiza gráficas comparativas entre dos líneas temporales, abre Bifurcaciones (R) desde cualquier turno y exporta el expediente en Markdown.',
     stageTab: 'archive',
+  },
+  {
+    targetSelector: '[data-tour="sound-menu-trigger"]',
+    title: '9. Sonido y Novedades',
+    description: `Configura el Ciclo Clásico automático y la síntesis ambiental en el Menú de Sonido. Consulta todas las novedades de v${__APP_VERSION__} desde el botón de versión.`,
   },
 ];
 
@@ -70,6 +87,7 @@ export function GuidedTutorial() {
   const activeStageTab = useLedgerStore((s) => s.activeStageTab);
   const activeDrawer = useLedgerStore((s) => s.activeDrawer);
 
+  const setTutorialStep = useLedgerStore((s) => s.setTutorialStep);
   const nextTutorialStep = useLedgerStore((s) => s.nextTutorialStep);
   const prevTutorialStep = useLedgerStore((s) => s.prevTutorialStep);
   const closeTutorial = useLedgerStore((s) => s.closeTutorial);
@@ -304,21 +322,36 @@ export function GuidedTutorial() {
           {currentStep.description}
         </p>
 
-        {/* Progress dots */}
-        <div className="mt-4 flex items-center gap-1.5" aria-hidden="true">
-          {TUTORIAL_STEPS.map((step, index) => (
-            <span
-              key={step.targetSelector}
-              className={cn(
-                'h-1.5 rounded-full transition-all',
-                index === safeIndex
-                  ? 'w-5 bg-[#c99348]'
-                  : index < safeIndex
-                    ? 'w-2 bg-[#c99348]/45'
-                    : 'w-2 bg-[#b6a78d]/25',
-              )}
-            />
-          ))}
+        {/* Puntos clicables de paso (1..9) */}
+        <div
+          className="mt-4 flex flex-wrap items-center gap-1.5"
+          role="navigation"
+          aria-label="Pasos de la guía"
+        >
+          {TUTORIAL_STEPS.map((step, index) => {
+            const active = index === safeIndex;
+            const visited = index < safeIndex;
+            return (
+              <button
+                key={step.targetSelector}
+                type="button"
+                onClick={() => setTutorialStep(index)}
+                aria-label={`Ir al paso ${index + 1}: ${step.title}`}
+                aria-current={active ? 'step' : undefined}
+                title={step.title}
+                className={cn(
+                  'inline-flex h-5 items-center justify-center rounded-full font-mono text-[10px] tabular-nums transition-all',
+                  active
+                    ? 'w-7 border border-[#c99348] bg-[#c99348] font-bold text-[#0d0c0b]'
+                    : visited
+                      ? 'w-5 border border-[#c99348]/45 bg-[#c99348]/20 text-[#e7be7e] hover:border-[#c99348] hover:bg-[#c99348]/35'
+                      : 'w-5 border border-[#b6a78d]/25 bg-[#151311] text-[#b6a78d] hover:border-[#c99348]/60 hover:text-[#e7dcc6]',
+                )}
+              >
+                {index + 1}
+              </button>
+            );
+          })}
         </div>
 
         <div className="mt-4 flex items-center justify-between gap-2 border-t border-[#b6a78d]/15 pt-3.5">

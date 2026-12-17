@@ -1,7 +1,18 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Literal
 from pydantic import BaseModel, Field, field_validator
+
+
+def read_app_version() -> str:
+    """Lee la versión única de Vistula Ledger desde VERSION en la raíz del proyecto."""
+    version_file = Path(__file__).resolve().parents[3] / "VERSION"
+    try:
+        raw = version_file.read_text(encoding="utf-8").strip()
+        return raw or "1.0.0"
+    except OSError:
+        return "1.0.0"
 
 
 ActionType = Literal[
@@ -240,6 +251,7 @@ class OllamaModelInfo(BaseModel):
 
 
 class HealthResponse(BaseModel):
+    version: str = Field(default_factory=read_app_version)
     status: str
     db_ok: bool
     ollama_online: bool

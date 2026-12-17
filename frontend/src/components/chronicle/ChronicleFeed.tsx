@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -61,10 +61,56 @@ export function ChronicleFeed({ expanded = false, onToggleExpand }: ChronicleFee
   const liveDecisions = useLedgerStore((s) => s.liveDecisions);
   const runNextTurn = useLedgerStore((s) => s.runNextTurn);
   const setInspectedCharacter = useLedgerStore((s) => s.setInspectedCharacter);
+  const chroniclePresetFilter = useLedgerStore((s) => s.chroniclePresetFilter);
+  const clearChroniclePresetFilter = useLedgerStore((s) => s.clearChroniclePresetFilter);
 
-  const [turnFilter, setTurnFilter] = useState<string>('all');
-  const [characterFilter, setCharacterFilter] = useState<string>('all');
-  const [actionFilter, setActionFilter] = useState<string>('all');
+  const currentTimelineId = activeTimeline?.id ?? null;
+  const [manualFilters, setManualFilters] = useState<{
+    timelineId: string | null;
+    turn: string;
+    character: string;
+    action: string;
+  }>({
+    timelineId: currentTimelineId,
+    turn: 'all',
+    character: 'all',
+    action: 'all',
+  });
+
+  useEffect(() => {
+    return () => {
+      clearChroniclePresetFilter();
+    };
+  }, [clearChroniclePresetFilter]);
+
+  const scopedManual =
+    manualFilters.timelineId === currentTimelineId
+      ? manualFilters
+      : { timelineId: currentTimelineId, turn: 'all', character: 'all', action: 'all' };
+
+  const turnFilter = chroniclePresetFilter
+    ? (chroniclePresetFilter.turn ?? 'all')
+    : scopedManual.turn;
+  const characterFilter = chroniclePresetFilter
+    ? (chroniclePresetFilter.character ?? 'all')
+    : scopedManual.character;
+  const actionFilter = chroniclePresetFilter
+    ? (chroniclePresetFilter.action ?? 'all')
+    : scopedManual.action;
+
+  const updateFilter = (
+    patch: Partial<{ turn: string; character: string; action: string }>,
+  ) => {
+    setManualFilters({
+      timelineId: currentTimelineId,
+      turn: patch.turn ?? turnFilter,
+      character: patch.character ?? characterFilter,
+      action: patch.action ?? actionFilter,
+    });
+    if (chroniclePresetFilter) {
+      clearChroniclePresetFilter();
+    }
+  };
 
   const charById = useMemo(() => {
     const map = new Map<string, CharacterDef>();
@@ -186,7 +232,12 @@ export function ChronicleFeed({ expanded = false, onToggleExpand }: ChronicleFee
 
             <button
               type="button"
-              onClick={closeDrawer}
+              onClick={() => {
+                if (chroniclePresetFilter) {
+                  clearChroniclePresetFilter();
+                }
+                closeDrawer();
+              }}
               title="Cerrar crónica"
               aria-label="Cerrar crónica y deliberaciones"
               className="inline-flex h-8 w-8 items-center justify-center rounded-sm border border-[#b6a78d]/25 bg-[#1c1916] text-[#b6a78d] transition hover:border-[#c99348]/50 hover:text-[#e7dcc6]"
@@ -209,7 +260,7 @@ export function ChronicleFeed({ expanded = false, onToggleExpand }: ChronicleFee
             aria-label="Filtrar por turno"
             title="Turno: muestra únicamente las decisiones y la resolución del turno elegido."
             value={turnFilter}
-            onChange={(e) => setTurnFilter(e.target.value)}
+            onChange={(e) => updateFilter({ turn: e.target.value })}
             className="min-w-0 flex-1 rounded-sm border border-[#b6a78d]/25 bg-[#0d0c0b] px-2 py-1.5 font-mono text-[11px] text-[#e7dcc6] focus:border-[#c99348] focus:outline-none"
           >
             <option value="all">Turno: Todos</option>
@@ -224,7 +275,7 @@ export function ChronicleFeed({ expanded = false, onToggleExpand }: ChronicleFee
             aria-label="Filtrar por personaje"
             title="Personaje: filtra entradas donde el ciudadano seleccionado actúa o es objetivo."
             value={characterFilter}
-            onChange={(e) => setCharacterFilter(e.target.value)}
+            onChange={(e) => updateFilter({ character: e.target.value })}
             className="min-w-0 flex-1 rounded-sm border border-[#b6a78d]/25 bg-[#0d0c0b] px-2 py-1.5 font-mono text-[11px] text-[#e7dcc6] focus:border-[#c99348] focus:outline-none"
           >
             <option value="all">Personaje: Todos</option>
@@ -239,7 +290,7 @@ export function ChronicleFeed({ expanded = false, onToggleExpand }: ChronicleFee
             aria-label="Filtrar por acción"
             title="Acción: filtra las deliberaciones según la conducta elegida (trabajar, comerciar, robar, delatar, etc.)."
             value={actionFilter}
-            onChange={(e) => setActionFilter(e.target.value)}
+            onChange={(e) => updateFilter({ action: e.target.value })}
             className="min-w-0 flex-1 rounded-sm border border-[#b6a78d]/25 bg-[#0d0c0b] px-2 py-1.5 font-mono text-[11px] text-[#e7dcc6] focus:border-[#c99348] focus:outline-none"
           >
             <option value="all">Acción: Todas</option>
@@ -255,9 +306,15 @@ export function ChronicleFeed({ expanded = false, onToggleExpand }: ChronicleFee
             disabled={!hasActiveFilters}
             title="Limpiar todos los filtros activos para mostrar la crónica completa."
             onClick={() => {
-              setTurnFilter('all');
-              setCharacterFilter('all');
-              setActionFilter('all');
+              setManualFilters({
+                timelineId: currentTimelineId,
+                turn: 'all',
+                character: 'all',
+                action: 'all',
+              });
+              if (chroniclePresetFilter) {
+                clearChroniclePresetFilter();
+              }
             }}
             className={cn(
               'inline-flex shrink-0 items-center gap-1 rounded-sm border px-2.5 py-1.5 font-mono text-[11px] transition',

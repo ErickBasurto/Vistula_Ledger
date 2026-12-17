@@ -142,8 +142,8 @@ export function HeaderBar() {
               title="Volver a la Galería de Elenco"
             >
               <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
-              <span className="xl:hidden">Galería</span>
-              <span className="hidden xl:inline">Volver a Galería</span>
+              <span className="2xl:hidden">Galería</span>
+              <span className="hidden 2xl:inline">Volver a Galería</span>
             </button>
           )}
 
@@ -180,7 +180,7 @@ export function HeaderBar() {
                   Gdansk · 1947
                 </span>
               </div>
-              <p className="max-w-[155px] truncate text-[11px] tracking-wide text-[#b6a78d]/80 xl:max-w-[230px]">
+              <p className="max-w-[145px] truncate text-[11px] tracking-wide text-[#b6a78d]/80 xl:max-w-[185px] 2xl:max-w-[230px]">
                 {isWorkspace ? activeTimeline.title : 'Crónica Nocturna de Posguerra'}
               </p>
             </div>
@@ -269,12 +269,13 @@ export function HeaderBar() {
             <select
               aria-label="Seleccionar modelo de Ollama"
               value={selectedModel}
+              title={selectedModel}
               disabled={isRunningTurn}
               onChange={(e) => {
                 playUiClick();
                 setSelectedModel(e.target.value);
               }}
-              className="w-auto min-w-[165px] max-w-[260px] cursor-pointer bg-transparent pr-1 font-mono text-xs text-[#e7dcc6] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+              className="w-auto min-w-[150px] max-w-[195px] cursor-pointer bg-transparent pr-1 font-mono text-xs text-[#e7dcc6] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 2xl:max-w-[260px]"
             >
               {models.length === 0 ? (
                 <option value={selectedModel} className="bg-[#151311] text-[#e7dcc6]">
@@ -328,15 +329,17 @@ export function HeaderBar() {
             </button>
           </div>
 
-          <SoundMenu />
+          <div className="shrink-0">
+            <SoundMenu />
+          </div>
 
           {isWorkspace && (
             <button
               type="button"
               onClick={() => openTutorial(0)}
               className="inline-flex shrink-0 items-center gap-1 rounded-sm border border-[#c99348]/35 bg-[#1c1916] px-2 py-1 text-xs font-medium text-[#c99348] transition hover:border-[#c99348]/70 hover:bg-[#24201b]"
-              title="Abrir guía rápida (6 pasos)"
-              aria-label="Abrir guía rápida (6 pasos)"
+              title="Abrir guía rápida (9 pasos)"
+              aria-label="Abrir guía rápida (9 pasos)"
             >
               <HelpCircle className="h-3.5 w-3.5 shrink-0" />
               <span>Guía</span>
@@ -353,8 +356,8 @@ export function HeaderBar() {
             title="Liberar VRAM, consolidar SQLite y cerrar aplicación"
           >
             <Power className="h-3.5 w-3.5 shrink-0" />
-            <span className="xl:hidden">Cerrar</span>
-            <span className="hidden xl:inline">Cerrar aplicación</span>
+            <span className="2xl:hidden">Cerrar</span>
+            <span className="hidden 2xl:inline">Cerrar aplicación</span>
           </button>
         </div>
       </div>
