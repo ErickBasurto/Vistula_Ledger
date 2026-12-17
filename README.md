@@ -1,4 +1,4 @@
-# Vistula Ledger · `v1.0.0`
+# Vistula Ledger · `v1.0.1`
 
 Simulador autónomo de economía de escasez, teoría de juegos multi-agente y narrativa histórica emergente a orillas del río Vístula.
 
@@ -79,11 +79,12 @@ El motor de sonido integrado funciona de forma completamente local mediante **We
 
 ---
 
-### 🏷️ Versionado único y Novedades (`v1.0.0`)
+### 🏷️ Versionado único y Novedades (`v1.0.1`)
 
-- **Fuente única de verdad:** El archivo [`VERSION`](VERSION) en la raíz fija `1.0.0` y alimenta simultáneamente a FastAPI (`GET /api/health` → `version`), `frontend/package.json`, el modal **Novedades** dentro de la interfaz (etiqueta `Vistula Ledger · v1.0.0`) y las aserciones de `scripts/smoke_test.py`.
+- **Fuente única de verdad:** El archivo [`VERSION`](VERSION) en la raíz fija `1.0.1` y alimenta simultáneamente a FastAPI (`GET /api/health` → `version`), `frontend/package.json`, el modal **Novedades** dentro de la interfaz (etiqueta `Vistula Ledger · v1.0.1`) y las aserciones de `scripts/smoke_test.py`.
 - **Política SemVer y registro:** Consulta [`CHANGELOG.md`](CHANGELOG.md) para el historial de cambios y [`AGENTS.md`](AGENTS.md) para las reglas obligatorias de versionado (`PATCH`, `MINOR`, `MAJOR`).
 - **Resumen de versiones:**
+  - **`v1.0.1` (2026-12-16):** Corrección del lanzamiento desacoplado de `ollama serve` en `iniciar_vistula.bat` (redirección completa de `stdout`/`stderr`, espera tolerante a la inicialización de GPU y al HTTP `500` inicial transitorio, y limpieza exhaustiva del árbol de procesos Python/Uvicorn y Ollama al cerrar).
   - **`v1.0.0` (2026-12-16):** Lanzamiento estable con mesa de mando a pantalla completa, tutorial de 9 pasos, burbujas flotantes y *hover cards* en mapa/grafo, Censo Rápido (`P`), Boletín del Vístula, navegación `←`/`→` en Inspector (`I`), suite Web Audio con Ciclo Clásico y versionado único en `VERSION`.
 
 ---

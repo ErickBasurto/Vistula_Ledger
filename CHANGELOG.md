@@ -3,6 +3,18 @@
 Todos los cambios notables de **Vistula Ledger** se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto se adhiere estrictamente a [Semantic Versioning (SemVer)](https://semver.org/lang/es/).
 
+## [1.0.1] - 2026-12-16
+
+### Corregido
+
+- Lanzamiento desacoplado de `ollama serve` en `iniciar_vistula.bat` redirigiendo tanto `stdout` como `stderr` a archivos temporales (`%TEMP%\vistula_ollama_out.log` y `%TEMP%\vistula_ollama.log`) para evitar cierres por herencia de *handles*.
+- Tolerancia en el paso `[2/5]` ante el retraso de inicialización de GPU (~5.6 s en RTX 3060) y el error HTTP `500` transitorio inicial de `/api/tags`, ampliando el sondeo hasta ~24 s y mostrando las últimas líneas del log si se agota el tiempo.
+- Limpieza reforzada en `[LIMPIEZA]` cerrando el árbol completo del PID de Uvicorn, cualquier proceso `python` remanente en escucha en el puerto `4173`, el PID registrado de Ollama, `ollama.exe` y `"ollama app.exe"`.
+
+### Mejorado
+
+- Resolución de `ollama.exe` mediante `where ollama`, `where ollama.exe` y respaldos en `%LOCALAPPDATA%\Programs\Ollama` y `%ProgramFiles%\Ollama`, exportando `OLLAMA_HOST=127.0.0.1:11434`, `OLLAMA_NUM_PARALLEL=2` y `OLLAMA_KEEP_ALIVE=15m`.
+
 ## [1.0.0] - 2026-12-16
 
 Hito de lanzamiento estable de **Vistula Ledger**.

@@ -5,9 +5,11 @@ cd /d "%~dp0"
 title Vistula Ledger - Lanzador Autonomo
 set "EXIT_CODE=0"
 set "PID_FILE=%TEMP%\vistula_ledger_uvicorn.pid"
+set "OLLAMA_PID_FILE=%TEMP%\vistula_ledger_ollama.pid"
 set "UVICORN_OUT_LOG=%TEMP%\vistula_ledger_uvicorn_out.log"
 set "UVICORN_ERR_LOG=%TEMP%\vistula_ledger_uvicorn_err.log"
-set "OLLAMA_ERR_LOG=%TEMP%\vistula_ledger_ollama_err.log"
+set "OLLAMA_LOG=%TEMP%\vistula_ollama.log"
+set "OLLAMA_OUT_LOG=%TEMP%\vistula_ollama_out.log"
 set "PYTHON_EXE=%CD%\backend\.venv\Scripts\python.exe"
 set "HAS_CURL=0"
 where curl.exe >nul 2>&1 && set "HAS_CURL=1"
@@ -30,11 +32,12 @@ if not exist "frontend\dist\index.html" (
     echo [1/5] Frontend compilado detectado.
 )
 
+set "OLLAMA_HOST=127.0.0.1:11434"
 set "OLLAMA_NUM_PARALLEL=2"
 set "OLLAMA_KEEP_ALIVE=15m"
-set "OLLAMA_HOST=127.0.0.1:11434"
 
-echo [2/5] Verificando servicio Ollama en el puerto 11434...
+echo [2/5] Verificando servicio Ollama en http://127.0.0.1:11434...
+if exist "%OLLAMA_PID_FILE%" del /f /q "%OLLAMA_PID_FILE%" >nul 2>&1
 call :probe_url "http://127.0.0.1:11434/api/tags" 2
 if not errorlevel 1 (
     echo       Ollama ya esta escuchando en http://127.0.0.1:11434.
@@ -42,7 +45,10 @@ if not errorlevel 1 (
 )
 
 set "OLLAMA_CMD="
-for /f "delims=" %%O in ('where ollama.exe 2^>nul') do if not defined OLLAMA_CMD set "OLLAMA_CMD=%%O"
+for /f "delims=" %%O in ('where ollama 2^>nul') do if not defined OLLAMA_CMD set "OLLAMA_CMD=%%O"
+if not defined OLLAMA_CMD (
+    for /f "delims=" %%O in ('where ollama.exe 2^>nul') do if not defined OLLAMA_CMD set "OLLAMA_CMD=%%O"
+)
 if not defined OLLAMA_CMD if exist "%LOCALAPPDATA%\Programs\Ollama\ollama.exe" set "OLLAMA_CMD=%LOCALAPPDATA%\Programs\Ollama\ollama.exe"
 if not defined OLLAMA_CMD if exist "%ProgramFiles%\Ollama\ollama.exe" set "OLLAMA_CMD=%ProgramFiles%\Ollama\ollama.exe"
 
@@ -51,12 +57,18 @@ if not defined OLLAMA_CMD (
     goto :after_ollama
 )
 
-echo       Ollama no responde. Iniciando servicio en segundo plano...
-if exist "%OLLAMA_ERR_LOG%" del /f /q "%OLLAMA_ERR_LOG%" >nul 2>&1
-powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath $env:OLLAMA_CMD -ArgumentList @('serve') -WindowStyle Hidden -RedirectStandardError $env:OLLAMA_ERR_LOG"
+echo       Ollama no responde. Iniciando servicio desacoplado en segundo plano...
+if exist "%OLLAMA_LOG%" del /f /q "%OLLAMA_LOG%" >nul 2>&1
+if exist "%OLLAMA_OUT_LOG%" del /f /q "%OLLAMA_OUT_LOG%" >nul 2>&1
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$p = Start-Process -FilePath $env:OLLAMA_CMD -ArgumentList @('serve') -WindowStyle Hidden -PassThru -RedirectStandardOutput $env:OLLAMA_OUT_LOG -RedirectStandardError $env:OLLAMA_LOG; if (-not $p -or -not $p.Id) { exit 1 }; Set-Content -Path $env:OLLAMA_PID_FILE -Value $p.Id -Encoding Ascii"
 if errorlevel 1 (
     echo       [AVISO] No se pudo lanzar Ollama en segundo plano; se continuara con respaldo determinista.
     goto :after_ollama
+)
+
+set "OLLAMA_PID="
+if exist "%OLLAMA_PID_FILE%" (
+    for /f "usebackq delims=" %%P in ("%OLLAMA_PID_FILE%") do if not defined OLLAMA_PID set "OLLAMA_PID=%%P"
 )
 
 set /a OLLAMA_TRIES=0
@@ -66,13 +78,30 @@ if not errorlevel 1 (
     echo       Ollama listo en http://127.0.0.1:11434.
     goto :after_ollama
 )
+if defined OLLAMA_PID (
+    tasklist /FI "PID eq %OLLAMA_PID%" /NH 2>nul | findstr /C:"%OLLAMA_PID%" >nul 2>&1
+    if errorlevel 1 (
+        echo       [AVISO] El proceso de Ollama termino inesperadamente al iniciar.
+        goto :ollama_timeout_log
+    )
+)
 set /a OLLAMA_TRIES+=1
-if %OLLAMA_TRIES% GEQ 30 (
-    echo       [AVISO] Ollama tardo en responder; la aplicacion continuara con respaldo determinista si es necesario.
-    goto :after_ollama
+if %OLLAMA_TRIES% GEQ 48 (
+    echo       [AVISO] Ollama tardo mas de lo esperado en inicializar GPU; la aplicacion continuara con sondeo automatico.
+    goto :ollama_timeout_log
 )
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Sleep -Milliseconds 500" >nul 2>&1
 goto :wait_ollama_loop
+
+:ollama_timeout_log
+echo       --- Ultimas lineas de %OLLAMA_LOG% ---
+if exist "%OLLAMA_LOG%" (
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -Path $env:OLLAMA_LOG -Tail 20 -ErrorAction SilentlyContinue"
+)
+if exist "%OLLAMA_OUT_LOG%" (
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -Path $env:OLLAMA_OUT_LOG -Tail 10 -ErrorAction SilentlyContinue"
+)
+echo       --------------------------------------
 
 :after_ollama
 echo [3/5] Iniciando servidor FastAPI en http://127.0.0.1:4173...
@@ -159,11 +188,19 @@ if exist "%PID_FILE%" (
     )
     del /f /q "%PID_FILE%" >nul 2>&1
 )
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-NetTCPConnection -LocalPort 4173 -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { $proc = Get-Process -Id $_ -ErrorAction SilentlyContinue; if ($proc -and $proc.ProcessName -match '^python') { taskkill /PID $_ /T /F 2>$null | Out-Null } }" >nul 2>&1
+if exist "%OLLAMA_PID_FILE%" (
+    for /f "usebackq delims=" %%P in ("%OLLAMA_PID_FILE%") do (
+        if not "%%P"=="" taskkill /PID %%P /T /F >nul 2>&1
+    )
+    del /f /q "%OLLAMA_PID_FILE%" >nul 2>&1
+)
 taskkill /IM ollama.exe /F >nul 2>&1
 taskkill /IM "ollama app.exe" /F >nul 2>&1
 if exist "%UVICORN_OUT_LOG%" del /f /q "%UVICORN_OUT_LOG%" >nul 2>&1
 if exist "%UVICORN_ERR_LOG%" del /f /q "%UVICORN_ERR_LOG%" >nul 2>&1
-if exist "%OLLAMA_ERR_LOG%" del /f /q "%OLLAMA_ERR_LOG%" >nul 2>&1
+if exist "%OLLAMA_LOG%" del /f /q "%OLLAMA_LOG%" >nul 2>&1
+if exist "%OLLAMA_OUT_LOG%" del /f /q "%OLLAMA_OUT_LOG%" >nul 2>&1
 echo [LISTO] Vistula Ledger cerrado limpiamente.
 if not "%EXIT_CODE%"=="0" pause
 endlocal
