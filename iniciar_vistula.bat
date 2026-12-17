@@ -79,7 +79,7 @@ if not errorlevel 1 (
     goto :after_ollama
 )
 if defined OLLAMA_PID (
-    tasklist /FI "PID eq %OLLAMA_PID%" /NH 2>nul | findstr /C:"%OLLAMA_PID%" >nul 2>&1
+    call :pid_alive "%OLLAMA_PID%"
     if errorlevel 1 (
         echo       [AVISO] El proceso de Ollama termino inesperadamente al iniciar.
         goto :ollama_timeout_log
@@ -128,7 +128,7 @@ call :probe_url "http://127.0.0.1:4173/api/health" 4
 if not errorlevel 1 goto :open_browser
 
 if defined UVICORN_PID (
-    tasklist /FI "PID eq %UVICORN_PID%" /NH 2>nul | findstr /C:"%UVICORN_PID%" >nul 2>&1
+    call :pid_alive "%UVICORN_PID%"
     if errorlevel 1 goto :backend_failed
 )
 
@@ -209,9 +209,15 @@ exit /b %EXIT_CODE%
 :probe_url
 set "PROBE_TARGET=%~1"
 set "PROBE_TIMEOUT=%~2"
-if "%HAS_CURL%"=="1" (
-    curl.exe -fsS --max-time %PROBE_TIMEOUT% "%PROBE_TARGET%" >nul 2>&1
-    exit /b %errorlevel%
-)
+if not "%HAS_CURL%"=="1" goto :probe_url_ps
+curl.exe -fsS --max-time %PROBE_TIMEOUT% "%PROBE_TARGET%" >nul 2>&1
+exit /b %errorlevel%
+
+:probe_url_ps
 powershell -NoProfile -ExecutionPolicy Bypass -Command "try { $r = Invoke-WebRequest -Uri $env:PROBE_TARGET -UseBasicParsing -TimeoutSec ([int]$env:PROBE_TIMEOUT); if ($r.StatusCode -eq 200) { exit 0 } } catch {}; exit 1"
+exit /b %errorlevel%
+
+:pid_alive
+set "CHECK_PID=%~1"
+tasklist /FI "PID eq %CHECK_PID%" /FO CSV /NH 2>nul | findstr /R /C:",\"%CHECK_PID%\"," >nul 2>&1
 exit /b %errorlevel%

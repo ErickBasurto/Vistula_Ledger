@@ -3,6 +3,17 @@
 Todos los cambios notables de **Vistula Ledger** se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto se adhiere estrictamente a [Semantic Versioning (SemVer)](https://semver.org/lang/es/).
 
+## [1.0.2] - 2026-12-16
+
+### Corregido
+
+- Corregida la expansión prematura de `%errorlevel%` dentro de un bloque `if (...)` en la subrutina `:probe_url` de `iniciar_vistula.bat`, que hacía devolver `0` aunque `curl.exe` fallara al sondear puertos cerrados (`11434` y `4173`), impidiendo el arranque real de `ollama serve` y abriendo Chrome antes de que Uvicorn escuchara.
+- Reemplazada la comprobación de procesos vivos (`OLLAMA_PID` y `UVICORN_PID`) por una subrutina dedicada `:pid_alive` con coincidencia exacta por columna CSV (`,"<PID>",`) para eliminar falsos positivos por subcadenas en `findstr`.
+
+### Mejorado
+
+- Ampliada en `README.md` la guía práctica y técnica sobre instalación, configuración local sin cuenta, gestión de VRAM/modelos de Ollama, precauciones de uso durante la partida y diagnóstico paso a paso.
+
 ## [1.0.1] - 2026-12-16
 
 ### Corregido

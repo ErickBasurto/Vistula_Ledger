@@ -1,4 +1,4 @@
-# Vistula Ledger · `v1.0.1`
+# Vistula Ledger · `v1.0.2`
 
 Simulador autónomo de economía de escasez, teoría de juegos multi-agente y narrativa histórica emergente a orillas del río Vístula.
 
@@ -21,17 +21,67 @@ No necesitas abrir consolas manualmente para usar la aplicación en Windows:
 1. Haz doble clic en `iniciar_vistula.bat` desde cualquier carpeta (incluso si la ruta contiene espacios).
 2. El lanzador verifica automáticamente:
    - Si falta el compilado del frontend (`frontend\dist\index.html`), ejecuta `npm --prefix frontend run build`.
-   - Comprueba si **Ollama** está escuchando en `http://127.0.0.1:11434/api/tags` (con detección real de modelos disponibles como `qwen2.5:7b` y `qwen3:8b`); si no responde, inicia `ollama serve` en segundo plano.
+   - Comprueba si **Ollama** está escuchando en `http://127.0.0.1:11434/api/tags` (con detección real de modelos disponibles como `qwen2.5:7b` y `qwen3:8b`); si no responde, inicia `ollama serve` desacoplado en segundo plano y espera hasta que termine la inicialización de GPU y devuelva `200 OK`.
    - Levanta el servidor FastAPI (`uvicorn`) de forma oculta en `http://127.0.0.1:4173`.
    - Espera a que `/api/health` responda `200 OK` y abre **Google Chrome** (o **Microsoft Edge** como respaldo) en modo aplicación limpia (`--app=http://127.0.0.1:4173`, sin barra de direcciones ni pestañas).
 
 #### 🧹 Cierre total y liberación de VRAM
 
-Cuando termines tu sesión, puedes cerrar la ventana usando el botón **«Cerrar aplicación»** dentro de la interfaz o haciendo clic en la **`X` nativa** de la ventana. En cuanto la ventana se cierra, el lanzador ejecuta una limpieza integral:
+Cuando termines tu sesión, cierra siempre la ventana usando el botón **«Cerrar aplicación»** dentro de la interfaz o haciendo clic en la **`X` nativa** de la ventana dedicada. En cuanto la ventana se cierra, el lanzador ejecuta una limpieza integral:
 
-1. Envía `POST /api/system/shutdown` al backend para descargar los modelos activos de la memoria de video (**VRAM**) y ejecutar un *checkpoint* del modo **WAL** de SQLite.
-2. Detiene el proceso exacto de `uvicorn` usando el PID registrado en `%TEMP%\vistula_ledger_uvicorn.pid`.
-3. Finaliza `ollama.exe` y `ollama app.exe` y limpia los archivos temporales para garantizar **cero procesos residuales en segundo plano** y la liberación total de tu GPU.
+1. Envía `POST /api/system/shutdown` al backend para descargar los modelos activos de la memoria de video (**VRAM**) mediante `keep_alive: 0` y ejecutar un *checkpoint* del modo **WAL** de SQLite (`PRAGMA wal_checkpoint(TRUNCATE)`).
+2. Detiene el árbol completo de `uvicorn` usando el PID registrado en `%TEMP%\vistula_ledger_uvicorn.pid` y verifica que no quede ningún proceso `python` escuchando en el puerto `4173`.
+3. Finaliza el PID de Ollama, `ollama.exe` y `ollama app.exe`, y elimina los archivos temporales `.pid` y `.log` para garantizar **cero procesos residuales en segundo plano** y la liberación total de tu GPU.
+
+---
+
+### 🤖 Guía práctica de IA local con Ollama (instalación, VRAM y precauciones)
+
+#### 1. Configuración inicial de Ollama en modo 100 % local
+- Al abrir por primera vez la aplicación de escritorio de **Ollama**, aparecerá una pantalla invitándote a iniciar sesión: basta con elegir **«No thanks, I'll use Ollama locally»**. **No necesitas crear cuenta ni iniciar sesión**; toda la inferencia ocurre localmente en tu equipo.
+- Los archivos de los modelos se guardan de forma global en **`%USERPROFILE%\.ollama\models`**, completamente **fuera de la carpeta de Vistula Ledger y fuera de GitHub**. Puedes clonar, actualizar o mover el proyecto sin volver a descargar modelos.
+
+#### 2. Qué ocurre en segundo plano y con el arranque de Windows
+- **Modelo en GPU (VRAM):** ocupa memoria de video **únicamente mientras estás deliberando turnos** (y durante el margen de inactividad configurado en `OLLAMA_KEEP_ALIVE=15m`). Cuando cierras *Vistula Ledger* o vence el tiempo de inactividad, el modelo se descarga y pasa a **0 MB de VRAM**.
+- **Servicio ligero en la bandeja de Windows:** por defecto, Ollama instala una entrada en el arranque de Windows que deja su icono en la bandeja del sistema usando muy poca RAM (sin ocupar VRAM). Si prefieres que Ollama **no** arranque al encender la PC y que solo se inicie cuando abras `iniciar_vistula.bat`, abre el Administrador de tareas (**`Ctrl + Shift + Esc`**) → pestaña **Aplicaciones de arranque** → deshabilita **Ollama**.
+
+#### 3. Qué modelo elegir según tu GPU/VRAM (sin sobrecargar la PC)
+> 💡 **Dato clave:** *Vistula Ledger* carga **un solo modelo a la vez** en la VRAM. Los 4 a 8 habitantes de la partida comparten ese mismo modelo (no se abre una IA separada por personaje).
+
+| Modelo | Peso aprox. en disco / VRAM | Comportamiento en *Vistula Ledger* (GPU 12 GB) | Recomendación |
+| :--- | :---: | :--- | :--- |
+| **`qwen2.5:7b`** | ~4.7 GB | Muy rápido, estable y sumamente obediente con el formato JSON estricto; deja amplio margen libre en VRAM para Windows y la ventana de la app. | ⭐ **Recomendado por defecto** |
+| **`qwen3:8b`** | ~5.2 GB | Mayor riqueza literaria y matices psicológicos en español con consumo muy parecido. La app desactiva automáticamente su modo *thinking* (`think: false`) para mantener respuestas JSON rápidas y limpias. | 🎭 **Ideal para crónica literaria** |
+| **Modelos `≥ 12B`** (p. ej. `qwen2.5:14b`) | ~9.0 GB+ | Opcional y ajustado en GPUs de 12 GB. La app detecta el tamaño y baja automáticamente la concurrencia a **1 personaje a la vez** (`Semaphore(1)`) para reducir el riesgo de desbordamiento a RAM normal (que volvería los turnos mucho más lentos). | ⚠️ **Solo si buscas máxima complejidad y aceptas turnos más lentos** |
+
+#### 4. Comandos útiles de Ollama y gestión de espacio en disco
+Desde PowerShell puedes administrar tus modelos locales en cualquier momento:
+
+```powershell
+ollama --version           # Comprueba la versión instalada de Ollama
+ollama list                # Lista los modelos descargados en %USERPROFILE%\.ollama\models
+ollama pull qwen2.5:7b     # Descarga el modelo recomendado por defecto
+ollama pull qwen3:8b       # Descarga la alternativa literaria
+ollama rm <modelo>         # Elimina un modelo que ya no uses para liberar espacio en disco
+ollama serve               # Inicia el servidor manualmente (útil solo para diagnóstico)
+```
+
+#### 5. Precauciones recomendadas durante la partida
+- 🎮 **Evita cargas pesadas de GPU en paralelo:** no ejecutes videojuegos exigentes, renders 3D ni otras IAs locales al mismo tiempo. En una GPU de 12 GB, Windows y el navegador ya consumen alrededor de **0.8–1.5 GB de VRAM**; dejar margen libre evita que Ollama desborde capas a la RAM del sistema.
+- 🔄 **Espera unos segundos al cambiar de modelo:** si cambias entre `qwen2.5:7b` y `qwen3:8b` desde el selector de la cabecera, el primer turno tardará unos segundos adicionales mientras Ollama descarga el modelo previo de la VRAM y sube el nuevo.
+- 👥 **Tamaño de elenco y cierre ordenado:** mantén entre **4 y 8 habitantes activos** (**6 recomendado**) y espera a que termine el contador **`Deliberando X/N…`** antes de cerrar la aplicación.
+- 🚪 **Cierra siempre desde la ventana de la app:** utiliza el botón **«Cerrar aplicación»** o la **`X`** de la ventana dedicada (no cierres a medias la consola negra de lanzamiento) para que se ejecuten `keep_alive: 0`, el *checkpoint* WAL de SQLite y la limpieza de procesos.
+- 🛡️ **¿Qué significa la insignia de «Respaldo determinista» (*fallback*)?** Si en algún turno un modelo devuelve texto malformado, incumple el esquema JSON tras el reintento automático o Ollama pierde conexión temporalmente, la aplicación protege la partida generando una decisión coherente con la doctrina y situación del personaje sin corromper la base de datos.
+
+#### 6. Diagnóstico rápido si aparece `Offline` o solo un modelo en la cabecera
+1. **Espera unos segundos en arranque en frío y refresca:** al iniciar la GPU desde cero, Ollama tarda ~5–6 segundos en detectar CUDA. La cabecera realiza sondeo automático mientras está `Offline`, y también puedes pulsar el botón de refrescar (`↻`) junto al selector de modelos.
+2. **Comprueba los dos endpoints locales:** abre en tu navegador o PowerShell:
+   - `http://127.0.0.1:11434/api/tags` → debe devolver un JSON con los modelos instalados (`qwen2.5:7b`, `qwen3:8b`).
+   - `http://127.0.0.1:4173/api/health` → debe devolver `"ollama_online": true` y el listado real de modelos.
+3. **Revisa los registros temporales si el arranque falló:** inspecciona `%TEMP%\vistula_ollama.log`, `%TEMP%\vistula_ollama_out.log` y los logs de Uvicorn (`%TEMP%\vistula_ledger_uvicorn_err.log`).
+4. **Distingue falta de descarga vs. fallo de arranque:**
+   - Si `http://127.0.0.1:11434/api/tags` responde `200 OK` pero devuelve `"models": []` o solo un modelo, ejecuta `ollama list` y descarga el que falte con `ollama pull qwen2.5:7b` u `ollama pull qwen3:8b`.
+   - Si `11434` no responde, verifica en el Administrador de tareas que no haya un proceso `ollama.exe` antiguo colgado o un conflicto en el puerto `11434`, y prueba `ollama serve` en PowerShell para ver el mensaje exacto del driver GPU.
 
 ---
 
@@ -49,7 +99,7 @@ El catálogo reúne **16 personajes** distribuidos en **5 bloques doctrinales** 
 
 ---
 
-### 🖥️ Inmersión en la mesa de mando (`v1.0.0`)
+### 🖥️ Inmersión en la mesa de mando (`v1.0.2`)
 
 La mesa de mando opera a pantalla completa (`h-screen overflow-hidden`) con paneles sincronizados, *drawers* exclusivos y navegación por teclado:
 
@@ -61,7 +111,7 @@ La mesa de mando opera a pantalla completa (`h-screen overflow-hidden`) con pane
 - **⚡ Decretos *Ukaz* (`U`):** Promulgación de decretos de autoridad (`escasez`, `impuesto`, `rumor`, `amnistia`, `racion_extra`) con intensidad `1` a `3` y objetivo opcional.
 - **📡 Crónica (`C`):** Bitácora en vivo por SSE (`agent_thinking`, `agent_decision`, `turn_resolved`) y registro histórico de monólogos y resoluciones.
 - **🗄️ Archivo y Bifurcaciones (`R`):** Selector de partidas guardadas en SQLite, creación de ramas paralelas (`forked_from_turn`), comparador gráfico alineado y exportación a Markdown (`.md`).
-- **🎓 Tutorial guiado de 9 pasos:** Recorrido interactivo paso a paso por el mapa, el grafo, los *drawers*, los decretos *Ukaz* y las bifurcaciones, reactivable desde la barra superior.
+- **🎓 Tutorial guiado de 9 pasos:** Recorrido interactivo paso a paso por el mapa, el grafo, los *drawers*, los decretos *Ukaz*, el menú de sonido y las bifurcaciones, reactivable desde la barra superior.
 
 ---
 
@@ -79,12 +129,13 @@ El motor de sonido integrado funciona de forma completamente local mediante **We
 
 ---
 
-### 🏷️ Versionado único y Novedades (`v1.0.1`)
+### 🏷️ Versionado único y Novedades (`v1.0.2`)
 
-- **Fuente única de verdad:** El archivo [`VERSION`](VERSION) en la raíz fija `1.0.1` y alimenta simultáneamente a FastAPI (`GET /api/health` → `version`), `frontend/package.json`, el modal **Novedades** dentro de la interfaz (etiqueta `Vistula Ledger · v1.0.1`) y las aserciones de `scripts/smoke_test.py`.
+- **Fuente única de verdad:** El archivo [`VERSION`](VERSION) en la raíz fija `1.0.2` y alimenta simultáneamente a FastAPI (`GET /api/health` → `version`), `frontend/package.json`, el modal **Novedades** dentro de la interfaz (etiqueta `Vistula Ledger · v1.0.2`) y las aserciones de `scripts/smoke_test.py`.
 - **Política SemVer y registro:** Consulta [`CHANGELOG.md`](CHANGELOG.md) para el historial de cambios y [`AGENTS.md`](AGENTS.md) para las reglas obligatorias de versionado (`PATCH`, `MINOR`, `MAJOR`).
 - **Resumen de versiones:**
-  - **`v1.0.1` (2026-12-16):** Corrección del lanzamiento desacoplado de `ollama serve` en `iniciar_vistula.bat` (redirección completa de `stdout`/`stderr`, espera tolerante a la inicialización de GPU y al HTTP `500` inicial transitorio, y limpieza exhaustiva del árbol de procesos Python/Uvicorn y Ollama al cerrar).
+  - **`v1.0.2` (2026-12-16):** Corrección del bug de expansión prematura de `%errorlevel%` en `:probe_url` de `iniciar_vistula.bat`, validación exacta de PID vivos (`:pid_alive` vía CSV) y ampliación completa de la guía de IA local (Ollama) en `README.md`.
+  - **`v1.0.1` (2026-12-16):** Lanzamiento desacoplado de `ollama serve` con redirección completa de `stdout`/`stderr`, espera tolerante a inicialización GPU y limpieza exhaustiva del árbol de procesos Python/Uvicorn y Ollama al cerrar.
   - **`v1.0.0` (2026-12-16):** Lanzamiento estable con mesa de mando a pantalla completa, tutorial de 9 pasos, burbujas flotantes y *hover cards* en mapa/grafo, Censo Rápido (`P`), Boletín del Vístula, navegación `←`/`→` en Inspector (`I`), suite Web Audio con Ciclo Clásico y versionado único en `VERSION`.
 
 ---
@@ -102,7 +153,7 @@ Cada turno opera sobre un `WorldState` determinista que modela una economía cer
 | **Liquidez y raciones** | `zlotys`, `rations` | Cada agente gestiona su liquidez en *zlotys* y sus raciones disponibles; la falta de raciones penaliza la moral y eleva la propensión al riesgo. |
 | **Libro de deudas** | `debts` (`DebtRecord`) | Los préstamos (`prestar`) crean registros con `creditor_id`, `debtor_id`, `amount`, `created_turn` y `due_turn`. El pago fortalece la confianza; el impago (`defaulted`) dispara penalizaciones de confianza y sospecha. |
 | **Tensión y moral** | `city_tension`, `morale`, `suspicion` | La criminalidad (`robar`), las delaciones (`delatar`), la agitación (`predicar_agitar`) y la inflación elevan `city_tension`, afectando las decisiones futuras. |
-| **Desigualdad (Gini)** | `gini_wealth` | Calcula en cada `TurnMetrics` el coeficiente de Gini sobre la riqueza de los agentes activos para cuantificar la concentración económica. |
+| **Desigualdad (Gini)** | `gini_wealth` | Calcula en cada `TurnMetrics` el coeficiente de Gini sobre la riqueza total (`zlotys + rations * bread_price`) de los agentes activos para cuantificar la concentración económica. |
 
 El motor de resolución de **3 fases** garantiza **determinismo estricto por semilla** (`seed`): con una misma semilla, escenario inicial y secuencia de decisiones/decretos, el estado inicial, los secretos asignados, los precios, las reservas, las métricas y la matriz de confianza evolucionan de forma idéntica. La matriz de confianza dirigida (`trust_matrix`) está acotada globalmente a `[-100, +100]` y cada variación por turno está limitada al intervalo `[-25, +25]`.
 
@@ -125,18 +176,26 @@ Vistula Ledger modela un **juego bayesiano iterado de información asimétrica**
 
 ### ⚡ Arquitectura asíncrona FastAPI + Ollama
 
-El backend (`backend/app`) combina **FastAPI**, **httpx** asíncrono y **Pydantic v2** para orquestar la deliberación concurrente de agentes contra Ollama en `127.0.0.1:11434`:
+El backend (`backend/app`) combina **FastAPI**, **httpx** asíncrono y **Pydantic v2** para orquestar la deliberación concurrente de agentes contra Ollama en `http://127.0.0.1:11434`:
 
-1. **JSON Schema dinámico en `format`:** Antes de invocar a Ollama, se construye un JSON Schema específico para el turno actual usando `Enum` dinámicos derivados de los personajes activos (`target_id`) y los 7 distritos (`target_district`), además de los 8 valores válidos de `ActionType` (`action_type`), límites numéricos de `amount` (`0..20`) y longitudes de `monologue` y `reasoning_tag`.
-2. **Estrategia de triple capa JSON en `OllamaClient`:**
-   - **Capa 1 (Schema estricto):** Petición a `/api/chat` con `format` como JSON Schema estricto y validación directa contra `TurnDecision`.
-   - **Capa 2 (Reparación / JSON relajado):** Si la respuesta viene malformada, envuelta en texto/markdown o falla la validación semántica, se intenta extracción/reparación de JSON y un segundo intento de formato estructurado.
+1. **Variables de entorno y arranque en frío de CUDA:**
+   - `OLLAMA_HOST=127.0.0.1:11434`: se fuerza IPv4 literal en lugar de `localhost` porque en Windows `localhost` intenta primero IPv6 (`::1`) y provoca ~1 s de retraso adicional en rechazos TCP o resoluciones locales. `normalize_ollama_base_url()` normaliza también `localhost`, `::1` y `0.0.0.0` a `127.0.0.1`.
+   - `OLLAMA_NUM_PARALLEL=2`: habilita atención concurrente de hasta 2 peticiones de inferencia simultáneas en modelos ligeros (`< 12B`).
+   - `OLLAMA_KEEP_ALIVE=15m`: mantiene el modelo residente en VRAM entre turnos durante la sesión y evita recargas constantes desde disco; al cerrar la app se envía `keep_alive: 0` para descarga inmediata.
+   - **Arranque en frío y HTTP `500` transitorio:** al iniciar `ollama serve`, el servidor abre el socket `127.0.0.1:11434` mientras completa el descubrimiento de GPU CUDA (típicamente ~5–6 s en RTX 3060). Durante ese cierre de inicialización la primera petición a `/api/tags` puede devolver HTTP `500` antes de estabilizarse en `200 OK`. Tanto `iniciar_vistula.bat` (bucle de hasta 48 × 500 ms con `curl.exe -fsS --max-time 2`) como `OllamaClient.probe_status()` toleran este transitorio sin cachear nunca respuestas `500` ni `ollama_online: false`.
+2. **Cliente HTTP resiliente sin interferencia de proxies (`trust_env=False`):**
+   - `OllamaClient` construye `httpx.AsyncClient` con `trust_env=False` siempre que el destino sea loopback (`127.0.0.1` / `localhost`), impidiendo que variables corporativas `HTTP_PROXY`/`HTTPS_PROXY` intercepten llamadas locales.
+   - `probe_status()` usa un timeout acotado (`3.5 s` total / `1.5 s` conexión) con caché breve de `2.5 s` **exclusivamente para respuestas `online=True`**, mientras `list_models()` consulta siempre en vivo (`5.0 s` / `2.0 s`) y ordena los modelos de forma estable (`qwen2.5:7b` → `qwen3:8b` → orden alfabético).
+3. **JSON Schema dinámico en `format`:** Antes de invocar a Ollama, se construye un JSON Schema específico para el turno actual usando `Enum` dinámicos derivados de los personajes activos (`target_id`) y los 7 distritos (`target_district`), además de los 8 valores válidos de `ActionType` (`action_type`), límites numéricos de `amount` (`0..20`) y longitudes de `monologue` y `reasoning_tag`.
+4. **Estrategia de triple capa JSON en `OllamaClient`:**
+   - **Capa 1 (Schema estricto):** Petición a `/api/chat` con `format` como JSON Schema estricto (`temperature: 0.78`, `repeat_penalty: 1.12`, `num_predict: 320`) y validación directa contra `TurnDecision`.
+   - **Capa 2 (Reintento correctivo):** Si la respuesta viene malformada o falla la validación semántica de Pydantic, se reintenta una vez a `temperature: 0.2` adjuntando el error exacto de validación.
    - **Capa 3 (Fallback determinista):** Si Ollama está caído, excede el tiempo límite o persiste en JSON inválido tras las dos primeras capas, el sistema nunca lanza una excepción no controlada: genera una `TurnDecision` determinista coherente con la doctrina, el estado económico y los sesgos del personaje, marcando `fallback_used=True` y registrando `error_note`.
-3. **Streaming SSE progresivo:** El endpoint `POST /api/timelines/{timeline_id}/turn/stream` emite eventos Server-Sent Events tipados (`turn_start`, `agent_thinking`, `agent_decision`, `turn_resolved`, `turn_error`) para actualizar la interfaz en tiempo real conforme responde cada agente.
-4. **Control de concurrencia (`Semaphore` adaptable):** El cliente detecta el tamaño de parámetros de los modelos reales instalados en `127.0.0.1:11434` (`OllamaModelInfo.is_heavy`); utiliza concurrencia de **2 agentes simultáneos** para modelos ligeros (`< 12B`, como `qwen2.5:7b` y `qwen3:8b`) y reduce automáticamente el semáforo a **1 petición concurrente** para modelos pesados (`>= 12B`) para evitar saturación de VRAM.
-5. **Desactivación de `think` en modelos `qwen3*`:** Cuando el identificador del modelo comienza por `qwen3`, se envía explícitamente la opción para desactivar la cadena de pensamiento extendida (`think: false`), reduciendo latencia por turno y evitando que bloques `<think>` contaminen la salida JSON estructurada.
-6. **Memoria piramidal (~700–900 tokens por agente):** El prompt de cada agente se compacta en capas jerárquicas (núcleo doctrinal invariante + estado cuantitativo propio + relaciones de confianza inmediatas + decretos activos + resumen del último turno e hitos/frases de apertura recientes para evitar repeticiones).
-7. **Salud y versionado único:** `app.main:APP_VERSION` y `GET /api/health` (`HealthResponse.version`) consumen directamente `read_app_version()` desde `VERSION`.
+5. **Streaming SSE progresivo:** El endpoint `POST /api/timelines/{timeline_id}/turn/stream` emite eventos Server-Sent Events tipados (`turn_start`, `agent_thinking`, `agent_decision`, `turn_resolved`, `turn_error`) para actualizar la interfaz en tiempo real conforme responde cada agente.
+6. **Control de concurrencia (`asyncio.Semaphore` adaptable) y `num_ctx`:** El cliente detecta el tamaño de parámetros de los modelos instalados (`OllamaModelInfo.is_heavy`); aplica **`asyncio.Semaphore(2)`** para modelos `< 12B` (`qwen2.5:7b`, `qwen3:8b`) y reduce automáticamente a **`asyncio.Semaphore(1)`** en modelos `>= 12B` para prevenir saturación de VRAM. Cada turno trabaja holgadamente dentro del presupuesto estándar de contexto (`default_num_ctx=4096`) gracias a la **memoria piramidal (~700–900 tokens por agente)** (núcleo doctrinal invariante + ventana episódica + resumen determinista comprimido en Python e hitos cada 5 turnos).
+7. **Desactivación de `think` en modelos `qwen3*`:** Cuando el identificador del modelo contiene `qwen3`, se envía explícitamente `"think": false` (con respaldo automático si una versión anterior de Ollama rechaza ese campo), reduciendo latencia y evitando bloques `<think>` fuera del JSON.
+8. **Fiabilidad del lanzador batch (`iniciar_vistula.bat`):** En `cmd.exe` sin `EnableDelayedExpansion`, expandir `%errorlevel%` dentro de un bloque entre paréntesis `if (...)` lee el valor previo al bloque (antes de ejecutar `curl.exe`), produciendo falsos éxitos `0`. Por ello, `:probe_url` separa las rutas de `curl.exe` y PowerShell mediante etiquetas (`goto :probe_url_ps`) fuera de bloques `(...)`, y `:pid_alive` valida procesos vivos por coincidencia exacta de columna CSV (`tasklist /FO CSV /NH` + `findstr /R /C:",\"%CHECK_PID%\","`) para evitar falsos positivos por subcadenas.
+9. **Salud y versionado único:** `app.main:APP_VERSION` y `GET /api/health` (`HealthResponse.version`) consumen directamente `read_app_version()` desde `VERSION`.
 
 ---
 
@@ -158,7 +217,7 @@ La persistencia local usa **SQLite** mediante `aiosqlite` en modo **Write-Ahead 
 
 ```text
 Vistula_Ledger/
-├── VERSION                      # Fuente única de verdad de versión (1.0.0)
+├── VERSION                      # Fuente única de verdad de versión (1.0.2)
 ├── CHANGELOG.md                 # Historial de cambios Keep a Changelog + SemVer
 ├── AGENTS.md                    # Reglas vinculantes de versionado y créditos
 ├── iniciar_vistula.bat          # Lanzador autónomo Windows (build, Ollama, uvicorn, app mode, limpieza)
@@ -178,7 +237,7 @@ Vistula_Ledger/
 │           └── schemas.py       # Contratos Pydantic compartidos y read_app_version()
 └── frontend/
     ├── package.json             # Dependencias React 19, Vite, Tailwind v4, D3, Recharts, Zustand
-    ├── vite.config.ts           # Configuración de Vite y proxy de desarrollo
+    ├── vite.config.ts           # Configuración de Vite, proxy e inyección de VERSION/CHANGELOG
     └── src/
         ├── types/
         │   └── api.ts           # Contratos TypeScript sincronizados con schemas.py
@@ -192,7 +251,7 @@ Vistula_Ledger/
 #### Requisitos previos
 - **Python 3.12+** con entorno virtual configurado en `backend\.venv`.
 - **Node.js 20+** y `npm` para compilar o desarrollar el frontend.
-- **Ollama** instalado con los modelos recomendados (`ollama pull qwen2.5:7b` y/o `ollama pull qwen3:8b`).
+- **Ollama** instalado en modo local (`%USERPROFILE%\.ollama\models`) con los modelos recomendados (`ollama pull qwen2.5:7b` y/o `ollama pull qwen3:8b`).
 
 #### Modo producción local (puerto `4173`)
 
